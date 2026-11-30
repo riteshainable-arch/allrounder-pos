@@ -199,7 +199,7 @@ const MenuDrawer = ({ isOpen, onClose, userData, handleLogout, setIsSyncCustomer
             action: () => handleUnlockInvoice("/collect-payments"),
         },
         {
-            title: buttonText === "Day Closed" ? "Day Closed · Print Summary" : buttonText,
+            title: buttonText === "Day Closed" ? "Reprint settlement" : buttonText,
             icon: buttonText === "Start Day" ? "tabler:sunrise" : buttonText === "Day Closed" ? "tabler:printer" : "tabler:sunset",
             color: "",
             shortcut: "F6",

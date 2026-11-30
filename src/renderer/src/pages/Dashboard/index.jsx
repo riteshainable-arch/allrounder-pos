@@ -16,7 +16,7 @@ import LogoutIcon from "@mui/icons-material/Logout";
 import { Menubar, MenuPopup, MenuPortal, MenuPositioner, MenuRoot, MenuSeparator, MenuItem, MenuTrigger } from "../../../../kit/components/KitMenuGroupLabel/KitMenuGroupLabel";
 import KitTextField from "../../../../kit/components/KitTextField/KitTextField";
 import storage from "../../../../kit/hooks/data/services/storage";
-import { uploadInvoiceToServer } from "../../../../kit/utils/syncOperations";
+import { syncChangedProducts, uploadInvoiceToServer } from "../../../../kit/utils/syncOperations";
 import { Controller, useForm } from "react-hook-form";
 import { yupResolver } from "@hookform/resolvers/yup";
 import * as yup from "yup";
@@ -2071,6 +2071,11 @@ export default function Dashboard() {
                 } catch (syncError) {
                     console.error("Failed to mark bill as synced:", syncError);
                 }
+            }
+            if (isOnline) {
+                syncChangedProducts({ storeId: POS_STORE_ID }).catch((error) => {
+                    console.error("Price refresh after bill failed:", error);
+                });
             }
             const currentInvoiceValue = Number(totalPay || 0);
             const previousInvoiceCount = Number(selectedCustomerProfile?.invoiceCount || 0);

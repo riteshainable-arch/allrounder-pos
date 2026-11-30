@@ -3,6 +3,7 @@ import useSWR from 'swr'
 import { API_VERSION, fetchAll } from './fetchers'
 
 const PRODUCT_LIST_PATH_NAME = 'pos/product/search-with-offers'
+const PRODUCT_UPDATE_STAMP_PATH = 'pos/product/update-stamp'
 const PRODUCTS_LIST_PATH = "admin/product-master";
 
 const useGetAllProductList = (params, shouldFetch = true) => {
@@ -51,4 +52,6 @@ const useGetAllProducts = (params, shouldFetch = true) => {
 
 const getAllProductsForSync = (params) => fetchAll(PRODUCT_LIST_PATH_NAME, params);
 
-export { useGetAllProductList, getAllProductsForSync, useGetAllProducts }
+const getProductUpdateStamp = (params) => fetchAll(PRODUCT_UPDATE_STAMP_PATH, params);
+
+export { useGetAllProductList, getAllProductsForSync, getProductUpdateStamp, useGetAllProducts }

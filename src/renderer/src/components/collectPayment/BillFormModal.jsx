@@ -445,7 +445,7 @@ const BillFormModal = ({
                 toast.error("Today's end-day record was not found on this computer.");
                 return;
             }
-            onShowSettlementSlip(buildSlipFromDayBill(todayBill, userData));
+            onShowSettlementSlip({ ...buildSlipFromDayBill(todayBill, userData), duplicate: true });
             onClose();
         } catch (error) {
             toast.error(error?.message || "Unable to load the settlement summary.");
@@ -952,7 +952,7 @@ const BillFormModal = ({
                                 onClick={handlePrintSummary}
                                 disabled={isSaving}
                             >
-                                Print Summary
+                                Reprint settlement
                             </KitButton>
                         )}
                     </div>

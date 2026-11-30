@@ -1,4 +1,4 @@
-import { getAllProductsForSync } from "../hooks/data/products";
+import { getAllProductsForSync, getProductUpdateStamp } from "../hooks/data/products";
 import { getAllStoresForSync } from "../hooks/data/store";
 import { findOrCreateCustomer, getAllCustomersForSync } from "../hooks/data/customer";
 import { createOne, API_VERSION } from "../hooks/data/fetchers";
@@ -6,6 +6,8 @@ import { formatBillsForUpload } from "./billPayments";
 import { filterBillsForCashier } from "./cashierBills";
 
 export const SYNC_INTERVAL_MS = 30 * 60 * 1000;
+export const PRICE_CHECK_INTERVAL_MS = 60 * 1000;
+const PRODUCT_SYNC_AT_KEY = "posProductsSyncedAt";
 export const DEFAULT_STORE_ID = 1;
 export const DEFAULT_LIMIT = 20;
 export const INITIAL_SYNC_STEPS = 2;
@@ -151,10 +153,44 @@ export const syncProducts = async ({
         })
     );
 
+    window.localStorage.setItem(PRODUCT_SYNC_AT_KEY, new Date().toISOString());
+
     return {
         total: productResult.total ?? total,
         message: `Products: ${productResult.total ?? total}`,
     };
+};
+
+/** Asks the server for the newest stock/price time. Downloads products only when that time is newer than the last sync. */
+export const syncChangedProducts = async ({ storeId = DEFAULT_STORE_ID } = {}) => {
+    const since = window.localStorage.getItem(PRODUCT_SYNC_AT_KEY);
+    if (!since) return { total: 0, full: false, changed: false };
+
+    const stamp = await getProductUpdateStamp({ storeId });
+    const serverAt = stamp?.data?.updatedAt;
+    if (!serverAt) return { total: 0, changed: false };
+
+    const serverMs = new Date(serverAt).getTime();
+    const sinceMs = new Date(since).getTime();
+    if (!Number.isFinite(serverMs) || serverMs <= sinceMs) {
+        return { total: 0, changed: false };
+    }
+
+    const productResponse = await getAllProductsForSync({
+        storeId,
+        page: 1,
+        limit: 100000,
+        updatedSince: since,
+    });
+    const products = productResponse.data?.products || [];
+    if (products.length && window.api?.saveProductsChunk) {
+        await window.api.saveProductsChunk({
+            productsJson: JSON.stringify(products),
+            clearFirst: false,
+        });
+    }
+    window.localStorage.setItem(PRODUCT_SYNC_AT_KEY, new Date(serverAt).toISOString());
+    return { total: products.length, full: false, changed: true };
 };
 
 export const syncStores = async ({

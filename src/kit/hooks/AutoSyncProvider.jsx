@@ -9,9 +9,11 @@ import {
     runEndDaySync,
     runPeriodicSync,
     syncCustomersLocal,
+    syncChangedProducts,
     syncProducts,
     syncStores,
     syncCustomers,
+    PRICE_CHECK_INTERVAL_MS,
     SYNC_INTERVAL_MS,
 } from "../utils/syncOperations";
 
@@ -26,6 +28,7 @@ export default function AutoSyncProvider({ children }) {
     const location = useLocation();
     const { isBootstrapReady } = useAppBootstrapContext();
     const isRunningRef = useRef(false);
+    const priceCheckRef = useRef(false);
     const hasSyncedCustomersRef = useRef(false);
     const hasLoggedInSyncRef = useRef(false);
     const cashierId = userData?.userId ?? userData?.id ?? null;
@@ -40,9 +43,12 @@ export default function AutoSyncProvider({ children }) {
 
         isRunningRef.current = true;
         try {
+            const hasProductStamp = Boolean(window.localStorage.getItem("posProductsSyncedAt"));
             await Promise.all([
                 syncStores({ storeId: DEFAULT_STORE_ID }),
-                syncProducts({ storeId: DEFAULT_STORE_ID, useChunks: true }),
+                hasProductStamp
+                    ? syncChangedProducts({ storeId: DEFAULT_STORE_ID })
+                    : syncProducts({ storeId: DEFAULT_STORE_ID, useChunks: true }),
                 syncCustomers(),
             ]);
         } catch (error) {
@@ -76,6 +82,21 @@ export default function AutoSyncProvider({ children }) {
             isRunningRef.current = false;
         }
     }, [isCashier, isLoggedIn, userData]);
+
+    const runPriceCheck = useCallback(async () => {
+        if (!isCashier || !isLoggedIn || !navigator.onLine || priceCheckRef.current || isRunningRef.current) {
+            return;
+        }
+
+        priceCheckRef.current = true;
+        try {
+            await syncChangedProducts({ storeId: DEFAULT_STORE_ID });
+        } catch (error) {
+            console.error("Price check failed:", error);
+        } finally {
+            priceCheckRef.current = false;
+        }
+    }, [isCashier, isLoggedIn]);
 
     const triggerEndDaySync = useCallback(async () => {
         if (!isCashier || !cashierId) return;
@@ -122,11 +143,13 @@ export default function AutoSyncProvider({ children }) {
 
         void runBackgroundSync();
         const intervalId = setInterval(runBackgroundSync, SYNC_INTERVAL_MS);
+        const priceIntervalId = setInterval(runPriceCheck, PRICE_CHECK_INTERVAL_MS);
 
         return () => {
             clearInterval(intervalId);
+            clearInterval(priceIntervalId);
         };
-    }, [isBootstrapReady, isCashier, isLoggedIn, runBackgroundSync, runLoginSync]);
+    }, [isBootstrapReady, isCashier, isLoggedIn, runBackgroundSync, runLoginSync, runPriceCheck]);
 
     return (
         <AutoSyncContext.Provider value={{ triggerEndDaySync }}>

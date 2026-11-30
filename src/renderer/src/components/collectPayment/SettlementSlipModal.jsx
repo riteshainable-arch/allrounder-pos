@@ -280,6 +280,7 @@ export default function SettlementSlipModal({ isOpen, onClose, slip, store }) {
                                 {gstNumber && <div>GSTN : {gstNumber}</div>}
                                 <div>CIN : {COMPANY_CIN}</div>
                                 <div className="mt-1.5">SETTLEMENT SLIP</div>
+                                {slip?.duplicate ? <div className="mt-1 text-[14px] font-bold">DUPLICATE</div> : null}
                             </div>
 
                             <div className="mt-1.5">
