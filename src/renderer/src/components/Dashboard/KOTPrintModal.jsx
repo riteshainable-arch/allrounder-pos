@@ -296,13 +296,20 @@ const KOTPrintModal = ({ isOpen, onClose, selectedItems: selectedItemsProp, auto
         Number(selectedItems?.totalGst) || gstRows.reduce((sum, g) => sum + Number(g.totalGst || 0), 0)
     );
     const srnAdjustmentAmount = getPaymentTotal("srn_adjustment");
+    // Same figure the server stores as cash and as the wheel ticket amount:
+    // line prices (item schemes already inside them), then bill scheme, loyalty,
+    // coupon and SRN, then one whole-rupee round.
     const payableBeforeRounding = Math.max(
         0,
-        totalBillAmount - loyaltyRedeemedAmount - couponDiscountAmount - schemeDiscountAmount
+        totalBillAmount -
+            loyaltyRedeemedAmount -
+            couponDiscountAmount -
+            schemeDiscountAmount -
+            srnAdjustmentAmount
     );
     const roundedPayableAmount = Math.round(payableBeforeRounding);
     const roundedOffAmount = roundToDecimals(roundedPayableAmount - payableBeforeRounding);
-    const netPayableAmount = Math.max(0, roundedPayableAmount - srnAdjustmentAmount);
+    const netPayableAmount = roundedPayableAmount;
 
     const sortedSaleItems = useMemo(() => {
         return [...items].sort((left, right) => getItemMrp(right) - getItemMrp(left));
@@ -587,16 +594,16 @@ const KOTPrintModal = ({ isOpen, onClose, selectedItems: selectedItemsProp, auto
                                             <span>-{priceFormat(couponDiscountAmount)}</span>
                                         </div>
                                     )}
-                                    <div className="flex justify-between gap-2 py-0.5">
-                                        <span>Rounded Off ({roundedOffAmount < 0 ? "-" : "+"})</span>
-                                        <span>{priceFormat(Math.abs(roundedOffAmount))}</span>
-                                    </div>
                                     {srnAdjustmentAmount > 0 && (
                                         <div className="flex justify-between gap-2 py-0.5">
                                             <span>SRN Adjustment Amount</span>
                                             <span>-{priceFormat(srnAdjustmentAmount)}</span>
                                         </div>
                                     )}
+                                    <div className="flex justify-between gap-2 py-0.5">
+                                        <span>Rounded Off ({roundedOffAmount < 0 ? "-" : "+"})</span>
+                                        <span>{priceFormat(Math.abs(roundedOffAmount))}</span>
+                                    </div>
                                     <div className="flex justify-between gap-2 border-t border-third-500 py-0.5 text-sm">
                                         <span>Net Payable Amount</span>
                                         <span>{priceFormat(netPayableAmount)}</span>
@@ -630,7 +637,7 @@ const KOTPrintModal = ({ isOpen, onClose, selectedItems: selectedItemsProp, auto
                                     </div>
 
                                     <div className="border-t border-third-500 px-1 py-1 text-[10px]">
-                                        {toWords?.convert(Math.round(Number(selectedItems?.payAmount || 0)))}
+                                        {toWords?.convert(Math.round(Number(netPayableAmount || 0)))}
                                     </div>
                                 </div>
 
