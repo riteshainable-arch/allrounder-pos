@@ -230,14 +230,17 @@ export default function SaleReturnModal({ open, onClose, onSuccess }) {
         }
 
         if (rowMeta.bundle) {
-            const patch = applyPaidItemReturnQty(item, items, rowMeta.bundle, qty);
+            const current = Number(selectedQty[item.id] || 0);
+            const turningOff = Number(qty) <= 0 || Number(qty) < current;
+            const patch = applyPaidItemReturnQty(item, items, rowMeta.bundle, turningOff ? 0 : qty);
             setSelectedQty((prev) => ({ ...prev, ...patch }));
             return;
         }
 
+        const next = Math.max(0, Math.min(max, Number(qty) || 0));
         setSelectedQty((prev) => ({
             ...prev,
-            [item.id]: Math.max(0, Math.min(max, qty)),
+            [item.id]: Math.round(next * 1000) / 1000,
         }));
     };
 
@@ -430,8 +433,9 @@ export default function SaleReturnModal({ open, onClose, onSuccess }) {
                             {bannerError && <Alert severity="error">{bannerError}</Alert>}
 
                             <Alert severity="info" className="text-sm!">
-                                Select return qty for each item. Free offer items are added automatically when you
-                                return the paid item. Manager password is required on approve.
+                                Select return qty for each item. Loose items can be returned in decimals (kg).
+                                Returning any qty of an offer returns that whole offer, paid and free.
+                                Manager password is required on approve.
                             </Alert>
 
                             <Paper elevation={0} className="p-3 border border-gray-200 rounded-lg bg-transparent!">
@@ -517,6 +521,12 @@ export default function SaleReturnModal({ open, onClose, onSuccess }) {
                                                                 value={selectedQty[item.id] || 0}
                                                                 min={0}
                                                                 max={max}
+                                                                step={
+                                                                    Math.abs(Number(item.qty) - Math.round(Number(item.qty))) > 0.0001 ||
+                                                                    Math.abs(max - Math.round(max)) > 0.0001
+                                                                        ? 0.001
+                                                                        : 1
+                                                                }
                                                                 disabled={disabled}
                                                                 onValueChange={(qty) =>
                                                                     handleItemQtyChange(item, qty, row)

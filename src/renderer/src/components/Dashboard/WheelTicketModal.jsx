@@ -29,6 +29,17 @@ const errorText = (error, fallback) =>
           ? error
           : error?.response?.data?.message || error?.message || fallback;
 
+const itemNeedles = (item) =>
+    [item?.itemCode, ...(item?.barcodes || [])].map((value) => String(value || "").trim().toLowerCase()).filter(Boolean);
+
+const couponMatchesScan = (coupon, scan) => {
+    const query = String(scan || "").trim().toLowerCase();
+    if (!query) return true;
+    const onItems = (coupon.items || []).some((item) => itemNeedles(item).some((needle) => needle.includes(query)));
+    const onCodes = (coupon.itemCodes || []).some((code) => String(code).trim().toLowerCase().includes(query));
+    return onItems || onCodes;
+};
+
 const discountText = (c) =>
     c?.discountType === "PERCENTAGE"
         ? `${c.discountValue}% off${c.maxDiscountAmount ? ` (max ${priceFormat(c.maxDiscountAmount)})` : ""}`
@@ -47,6 +58,7 @@ export default function WheelTicketModal({ open, onClose, customerPhone, storeId
     const [error, setError] = useState("");
     const [result, setResult] = useState(null);
     const [selectedId, setSelectedId] = useState(null);
+    const [itemScan, setItemScan] = useState("");
     const phoneRef = useRef(null);
     const ticketRef = useRef(null);
 
@@ -81,6 +93,7 @@ export default function WheelTicketModal({ open, onClose, customerPhone, storeId
         const cleanTicket = buildTicketNo(suffix);
         setResult(null);
         setSelectedId(null);
+        setItemScan("");
         if (!PHONE_RE.test(cleanPhone)) return setError("Enter the customer's 10-digit mobile number.");
         if (!cleanTicket) return setError("Enter the ticket number.");
         if (!PHONE_RE.test(billPhone)) {
@@ -110,7 +123,17 @@ export default function WheelTicketModal({ open, onClose, customerPhone, storeId
         }
     };
 
-    const selected = result?.coupons?.find((c) => c.id === selectedId) || null;
+    const visibleCoupons = (result?.coupons || []).filter((coupon) => couponMatchesScan(coupon, itemScan));
+    const selected = visibleCoupons.find((c) => c.id === selectedId) || result?.coupons?.find((c) => c.id === selectedId) || null;
+
+    useEffect(() => {
+        const query = itemScan.trim().toLowerCase();
+        if (!query || !result?.coupons?.length) return;
+        const exact = result.coupons.filter((coupon) =>
+            (coupon.items || []).some((item) => itemNeedles(item).some((needle) => needle === query))
+        );
+        if (exact.length === 1) setSelectedId(exact[0].id);
+    }, [itemScan, result]);
 
     const confirm = () => {
         if (!selected || !result?.ticket) return;
@@ -206,8 +229,19 @@ export default function WheelTicketModal({ open, onClose, customerPhone, storeId
 
                 {result?.coupons?.length > 0 && (
                     <div className="flex max-h-72 flex-col gap-1.5 overflow-y-auto custom-scroll">
+                        <KitTextField
+                            label="Item barcode"
+                            placeholder="Scan barcode or type item code"
+                            value={itemScan}
+                            onChange={(e) => setItemScan(e.target.value)}
+                            fullWidth
+                            size="small"
+                        />
                         <div className="text-xs font-semibold text-third-700">Wheel coupons - select the one the customer won</div>
-                        {result.coupons.map((c) => {
+                        {!visibleCoupons.length && (
+                            <div className="text-xs text-amber-700">No wheel item matches this barcode.</div>
+                        )}
+                        {visibleCoupons.map((c) => {
                             const isSelected = c.id === selectedId;
                             const codes = (c.itemCodes || []).map((code) => String(code).trim().toLowerCase());
                             const inCart = codes.some((code) => cartItemCodes.includes(code));
@@ -231,7 +265,7 @@ export default function WheelTicketModal({ open, onClose, customerPhone, storeId
                                             <span className="truncate font-normal text-third-500">{c.name}</span>
                                         </div>
                                         <div className="text-[11px] text-third-600">
-                                            {(c.items || []).map((i) => i.itemName).join(", ")} · {discountText(c)}
+                                            {(c.items || []).map((i) => [i.itemName, ...(i.barcodes || [])].filter(Boolean).join(" · ")).join(", ")} · {discountText(c)}
                                             {c.minBillAmount ? ` · min bill ${priceFormat(c.minBillAmount)}` : ""}
                                         </div>
                                         <div className={`text-[11px] ${inCart ? "text-green-700" : "text-amber-700"}`}>

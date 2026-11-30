@@ -23,6 +23,7 @@ import { format } from "date-fns";
 import KitIcon from "../../../../kit/components/KitIcon/KitIcon";
 import WheelCouponPanel from "./WheelCouponPanel";
 import WheelTicketModal from "./WheelTicketModal";
+import { toast } from "react-toastify";
 
 const createDefaultPaymentRows = (netPayable) => {
     const due = roundToWholeRupee(Math.max(0, Number(netPayable || 0)));
@@ -50,15 +51,21 @@ const createDefaultPaymentRows = (netPayable) => {
 ];
 };
 
+const chargedUnitPrice = (item) => {
+    if (item.isOfferItem) return 0;
+    const qty = Number(item.quantity || 0);
+    const lineTotal = Number(item.totalPrice);
+    if (qty > 0 && Number.isFinite(lineTotal)) return roundToDecimals(lineTotal / qty);
+    return roundToDecimals(item.latestSalePrice ?? item.salePrice ?? item.price ?? 0);
+};
+
 const buildCouponItems = (cartRows) =>
     cartRows.map((item) => ({
         itemCode: item.itemCode || item.productCode,
         itemName: item.productName || item.itemName,
         qty: Number(item.quantity || 0),
         mrp: roundToDecimals(item.latestMRP ?? item.mrp ?? 0),
-        salePrice: roundToDecimals(
-            item.isOfferItem ? 0 : item.latestSalePrice ?? item.salePrice ?? item.price ?? 0
-        ),
+        salePrice: chargedUnitPrice(item),
         isOfferFreeItem: Boolean(item.isOfferItem),
     }));
 
@@ -70,9 +77,7 @@ export const buildEvaluateCouponItems = (cartRows) =>
         itemName: item.productName || item.itemName,
         qty: Number(item.quantity || 0),
         mrp: roundToDecimals(item.latestMRP ?? item.mrp ?? 0),
-        salePrice: roundToDecimals(
-            item.isOfferItem ? 0 : item.latestSalePrice ?? item.salePrice ?? item.price ?? 0
-        ),
+        salePrice: chargedUnitPrice(item),
         isOfferFreeItem: Boolean(item.isOfferItem),
     }));
 
@@ -127,6 +132,9 @@ export default function PaymentCollectionModal({
     const [schemeIds, setSchemeIds] = useState([]);
     const [draftSchemeIds, setDraftSchemeIds] = useState([]);
     const [totalSchemeDiscount, setTotalSchemeDiscount] = useState(null);
+    // Invoice total after scheme prices and bill discounts (before loyalty, coupon and SRN).
+    // Cash is taken from this, so the amount collected matches the printed net payable.
+    const [schemePayable, setSchemePayable] = useState(null);
     // What the server evaluated for the chosen offer. It is sent with the bill so the discount is
     // recorded: item offers as tagged lines at the offer price, bill offers as `billingSchemeIds`.
     const [schemeBill, setSchemeBill] = useState(null);
@@ -139,10 +147,13 @@ export default function PaymentCollectionModal({
     // A wheel-ticket coupon is shown as "Wheel", separate from a normal coupon.
     const isWheelApplied = Boolean(couponValidation?.isValid && couponValidation?.wheelTicketNo);
     const schemeDiscountAmount = Number(totalSchemeDiscount || 0);
-    const payableBeforeRounding = Math.max(
-        0,
-        Number(netPayable || 0) - couponDiscountAmount - schemeDiscountAmount
-    );
+    // With a scheme evaluation, collect what the invoice will actually total.
+    // The cart's own price can sit above that (the bill stores the evaluated sale price).
+    const amountDueBeforeCoupon =
+        schemePayable != null
+            ? Math.max(0, Number(schemePayable) - Number(loyaltyRedeemDiscount || 0))
+            : Number(netPayable || 0);
+    const payableBeforeRounding = Math.max(0, amountDueBeforeCoupon - couponDiscountAmount);
     const payableAfterDiscounts = roundToWholeRupee(payableBeforeRounding);
     const roundedOffAmount = roundToDecimals(payableAfterDiscounts - payableBeforeRounding);
     const paymentAdjustmentsRef = useRef({ couponDiscountAmount, srnAmount });
@@ -181,6 +192,7 @@ export default function PaymentCollectionModal({
         setSchemeIds([]);
         setDraftSchemeIds([]);
         setTotalSchemeDiscount(null);
+        setSchemePayable(null);
         setSchemeBill(null);
         setSchemeEvaluationError("");
     };
@@ -249,6 +261,9 @@ export default function PaymentCollectionModal({
                 paymentAdjustmentsRef.current;
             setTotalSchemeDiscount(schemeDiscount);
             const evaluation = response?.data ?? {};
+            const rawPayable = Number(evaluation.payableAfterSchemes);
+            const payableKnown = Number.isFinite(rawPayable);
+            setSchemePayable(payableKnown ? rawPayable : null);
             setSchemeBill(
                 schemeDiscount > 0
                     ? {
@@ -276,13 +291,21 @@ export default function PaymentCollectionModal({
             );
             setPaymentRows(
                 createDefaultPaymentRows(
-                    Math.max(
-                        0,
-                        estimatedNetPayable -
-                            currentCouponDiscount -
-                            schemeDiscount -
-                            currentSrnAmount
-                    )
+                    payableKnown
+                        ? Math.max(
+                              0,
+                              rawPayable -
+                                  Number(loyaltyRedeemDiscount || 0) -
+                                  currentCouponDiscount -
+                                  currentSrnAmount
+                          )
+                        : Math.max(
+                              0,
+                              estimatedNetPayable -
+                                  currentCouponDiscount -
+                                  schemeDiscount -
+                                  currentSrnAmount
+                          )
                 )
             );
             setSchemeEvaluationError("");
@@ -297,6 +320,7 @@ export default function PaymentCollectionModal({
             const { couponDiscountAmount: currentCouponDiscount, srnAmount: currentSrnAmount } =
                 paymentAdjustmentsRef.current;
             setTotalSchemeDiscount(null);
+            setSchemePayable(null);
             setPaymentRows(
                 createDefaultPaymentRows(
                     Math.max(0, estimatedNetPayable - currentCouponDiscount - currentSrnAmount)
@@ -311,6 +335,7 @@ export default function PaymentCollectionModal({
         setSchemeIds([]);
         setDraftSchemeIds([]);
         setTotalSchemeDiscount(null);
+        setSchemePayable(null);
         setSchemeBill(null);
         setSchemeEvaluationError("");
 
@@ -339,9 +364,7 @@ export default function PaymentCollectionModal({
         setCouponMessageIsError(false);
 
         setPaymentRows(
-            createDefaultPaymentRows(
-                Math.max(0, Number(netPayable || 0) - schemeDiscountAmount - srnAmount)
-            )
+            createDefaultPaymentRows(Math.max(0, amountDueBeforeCoupon - srnAmount))
         );
     };
 
@@ -451,13 +474,24 @@ export default function PaymentCollectionModal({
     // missing, then apply the coupon together with the ticket number.
     const handleWheelSelect = async ({ coupon, ticketNo }) => {
         setShowWheelTicket(false);
-        const codes = new Set((coupon?.itemCodes || []).map((code) => String(code).trim().toLowerCase()));
-        let rows = cartRows;
-        const inCart = rows.some(
-            (row) => !row.isOfferItem && codes.has(String(row.itemCode ?? row.productCode ?? "").trim().toLowerCase())
+        const ticket = String(ticketNo || "").trim();
+        const prize = coupon?.items?.[0] || (coupon?.itemCodes?.[0] ? { itemCode: coupon.itemCodes[0], itemCodes: coupon.itemCodes } : null);
+        const prizeCodes = new Set(
+            [prize?.itemCode, ...(coupon?.itemCodes || [])].map((code) => String(code || "").trim().toLowerCase()).filter(Boolean)
         );
-        if (!inCart && coupon?.items?.[0] && onEnsureWheelItem) {
-            rows = (await onEnsureWheelItem(coupon.items[0])) || rows;
+        const alreadyApplied = cartRows.some((row) => {
+            if (!row.isWheelItem) return false;
+            if (ticket && String(row.wheelTicketNo || "").trim() === ticket) return true;
+            const rowCode = String(row.itemCode ?? row.productCode ?? "").trim().toLowerCase();
+            return Boolean(rowCode && prizeCodes.has(rowCode));
+        });
+        if (alreadyApplied) {
+            toast.error("Ye wheel ticket pehle se apply hai.");
+            return;
+        }
+        let rows = cartRows;
+        if (prize && onEnsureWheelItem) {
+            rows = (await onEnsureWheelItem(prize, ticket)) || rows;
         }
         await handleApplyCoupon(coupon.code, { wheelTicketNo: ticketNo, items: buildCouponItems(rows) });
     };
@@ -492,12 +526,7 @@ export default function PaymentCollectionModal({
             if (!validation?.isValid) {
                 setCouponValidation(null);
                 setPaymentRows(
-                    createDefaultPaymentRows(
-                        Math.max(
-                            0,
-                            Number(netPayable || 0) - schemeDiscountAmount - srnAmount
-                        )
-                    )
+                    createDefaultPaymentRows(Math.max(0, amountDueBeforeCoupon - srnAmount))
                 );
                 setCouponMessage(
                     response?.message ||
@@ -513,10 +542,7 @@ export default function PaymentCollectionModal({
                 createDefaultPaymentRows(
                     Math.max(
                         0,
-                        Number(netPayable || 0) -
-                            schemeDiscountAmount -
-                            Number(validation.discountAmount || 0) -
-                            srnAmount
+                        amountDueBeforeCoupon - Number(validation.discountAmount || 0) - srnAmount
                     )
                 )
             );
@@ -531,9 +557,7 @@ export default function PaymentCollectionModal({
 
             setCouponValidation(null);
             setPaymentRows(
-                createDefaultPaymentRows(
-                    Math.max(0, Number(netPayable || 0) - schemeDiscountAmount - srnAmount)
-                )
+                createDefaultPaymentRows(Math.max(0, amountDueBeforeCoupon - srnAmount))
             );
             const errorMessage = Array.isArray(error)
                 ? error[0]?.detail || error[0]?.message
@@ -1015,12 +1039,7 @@ export default function PaymentCollectionModal({
                                         setCouponMessage("");
                                         setPaymentRows(
                                             createDefaultPaymentRows(
-                                                Math.max(
-                                                    0,
-                                                    Number(netPayable || 0) -
-                                                        schemeDiscountAmount -
-                                                        srnAmount
-                                                )
+                                                Math.max(0, amountDueBeforeCoupon - srnAmount)
                                             )
                                         );
                                     }}

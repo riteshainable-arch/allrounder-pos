@@ -113,6 +113,13 @@ const isLooseQty = (value) => {
     return qty > 0 && Math.abs(qty - Math.round(qty)) > 0.0001;
 };
 
+const saleUnit = (row) => {
+    const named = String(row?.unitOfMeasure || "").trim();
+    if (/^(kg|kgs|kilogram|kilograms)$/i.test(named)) return "kg";
+    if (row?.loose || /^loose\b/i.test(String(row?.productName || row?.itemName || ""))) return "kg";
+    return "";
+};
+
 const blurOnEscape = (event, inputRef) => {
     if (event.key !== "Escape") return false;
 
@@ -505,18 +512,35 @@ export default function Dashboard() {
     // Returns the full cart that the scheme should be evaluated against.
     // `selections` = [{ schemeId, autoAddItems }] for every selected offer (several offers can apply to one bill);
     // an empty list takes every offer item back.
-    // Wheel coupon bill: make sure the prize item is on the bill (adds 1 unit when missing).
-    // Returns the cart rows to evaluate the coupon against (state updates are async).
-    const handleEnsureWheelItem = async (wheelItem) => {
+    const sameWheelProduct = (row, product) => {
+        if (!row || row.isOfferItem || !product) return false;
+        const code = (value) => String(value ?? "").trim().toLowerCase();
+        const rowCodes = [code(row.itemCode), code(row.productCode)].filter(Boolean);
+        const productCodes = [code(product.itemCode), code(product.productCode), ...(product.itemCodes || []).map(code)].filter(Boolean);
+        if (productCodes.some((value) => rowCodes.includes(value))) return true;
+        const productBarcodes = getProductBarcodes(product);
+        if (productBarcodes.some((barcode) => getProductBarcodes(row).includes(barcode))) return true;
+        const ids = [code(product.id), code(product.baseProductId)].filter(Boolean);
+        const rowIds = [code(row.id), code(row.baseProductId)].filter(Boolean);
+        return ids.some((id) => rowIds.includes(id));
+    };
+
+    const claimWheelRow = (row, ticketNo) => ({
+        ...row,
+        quantity: 1,
+        isWheelItem: true,
+        wheelTicketNo: ticketNo || row.wheelTicketNo || "",
+    });
+
+    // Wheel coupon bill: one prize unit. If that item is already on the bill, keep that row (qty 1) instead of adding another.
+    const handleEnsureWheelItem = async (wheelItem, ticketNo) => {
         const code = String(wheelItem?.itemCode ?? "").trim().toLowerCase();
-        if (!code) return cartRows;
-        const matches = (product) =>
-            String(product.itemCode ?? product.productCode ?? "").trim().toLowerCase() === code;
-        if (cartRows.some((row) => !row.isOfferItem && matches(row))) return cartRows;
+        const barcodes = (wheelItem?.barcodes || []).map((barcode) => String(barcode || "").trim().toLowerCase()).filter(Boolean);
+        if (!code && !barcodes.length && !(wheelItem?.itemCodes || []).length) return cartRows;
+        const matches = (product) => sameWheelProduct(product, wheelItem) || sameWheelProduct(wheelItem, product);
 
         let product = productsList.find(matches);
-        // The local product search works on name / barcode, so try the item code and the name.
-        for (const query of [wheelItem.itemCode, wheelItem.itemName]) {
+        for (const query of [wheelItem.itemCode, ...barcodes, wheelItem.itemName, ...(wheelItem.itemCodes || [])]) {
             if (product || !query) continue;
             try {
                 const found = await window.api.getProducts(String(query));
@@ -525,24 +549,48 @@ export default function Dashboard() {
                 product = null;
             }
         }
-        if (!product) {
+
+        let nextRows = cartRows;
+        setCartRows((prev) => {
+            const existing = prev.find((row) => matches(row) || (product && sameWheelProduct(row, product)));
+            if (existing) {
+                nextRows = existing.isWheelItem && Number(existing.quantity) === 1
+                    ? prev
+                    : prev.map((row) => (row.id === existing.id ? claimWheelRow(row, ticketNo) : row));
+                return nextRows;
+            }
+            if (!product) {
+                nextRows = prev;
+                return prev;
+            }
+            const wheelProduct = { ...product, isWheelItem: true, wheelTicketNo: ticketNo || "" };
+            nextRows = updateNormalRow(prev, wheelProduct, 1).map((row) =>
+                String(row.id) === String(wheelProduct.id) && !row.isOfferItem ? claimWheelRow(row, ticketNo) : row
+            );
+            return nextRows;
+        });
+        if (!product && !nextRows.some((row) => matches(row) || (product && sameWheelProduct(row, product)))) {
             toast.error(`Wheel item ${wheelItem.itemName || wheelItem.itemCode} was not found in this store's stock.`);
-            return cartRows;
         }
-        const nextRows = updateNormalRow(cartRows, product, 1);
-        setCartRows(nextRows);
         return nextRows;
     };
 
     // Cashier picked the wheel coupon (customer number + ticket verified): put the prize item on the bill and
-    // remember the ticket + coupon. Collect Payment applies them.
+    // remember the ticket + coupon. Collect Payment applies them. The same ticket is not added twice.
     const handleWheelPick = async ({ coupon, ticketNo }) => {
         setShowWheelTicket(false);
-        const codes = new Set((coupon?.itemCodes || []).map((code) => String(code).trim().toLowerCase()));
-        const inCart = cartRows.some(
-            (row) => !row.isOfferItem && codes.has(String(row.itemCode ?? row.productCode ?? "").trim().toLowerCase())
+        const ticket = String(ticketNo || "").trim();
+        const prize = coupon?.items?.[0] || (coupon?.itemCodes?.[0] ? { itemCode: coupon.itemCodes[0], itemCodes: coupon.itemCodes } : null);
+        const alreadyApplied = cartRows.some(
+            (row) =>
+                row.isWheelItem &&
+                (String(row.wheelTicketNo || "").trim() === ticket || (prize && sameWheelProduct(row, prize)))
         );
-        if (!inCart && coupon?.items?.[0]) await handleEnsureWheelItem(coupon.items[0]);
+        if (alreadyApplied) {
+            toast.error("Ye wheel ticket pehle se apply hai.");
+            return;
+        }
+        if (prize) await handleEnsureWheelItem(prize, ticket);
         setWheelSelection({
             ticketNo,
             couponCode: coupon.code,
@@ -670,7 +718,11 @@ export default function Dashboard() {
                 Object.values(byCode).forEach((entry) => {
                     entry.unitPrice = entry.qty > 0 ? roundToDecimals(entry.original - entry.discount / entry.qty) : entry.original;
                 });
-                setSchemePreviewState({ discount: Number(data.totalSchemeDiscount) || 0, byCode });
+                setSchemePreviewState({
+                    discount: Number(data.totalSchemeDiscount) || 0,
+                    payable: Number.isFinite(Number(data.payableAfterSchemes)) ? Number(data.payableAfterSchemes) : null,
+                    byCode,
+                });
             } catch (error) {
                 if (isActive) setSchemePreviewState(null);
             }
@@ -812,6 +864,11 @@ export default function Dashboard() {
 
         const extraQty = roundQty(addQty) > 0 ? roundQty(addQty) : 1;
         let product = productArg.loose || isLooseQty(extraQty) ? { ...productArg, loose: true } : productArg;
+
+        if (cartRows.some((row) => row.isWheelItem && sameWheelProduct(row, product))) {
+            toast.error("Wheel item ki quantity 1 hi rahegi. Ise badal nahi sakte.");
+            return;
+        }
 
         const stockPriceLayers = Array.isArray(product.priceLayers)
             ? product.priceLayers.filter(
@@ -1066,7 +1123,7 @@ export default function Dashboard() {
                 setSelectedRow(row);
             }
 
-            if (!row) return prev;
+            if (!row || row.isWheelItem) return prev;
 
             const freeRow = prev.find((x) => x.offerForId === row.id);
             const oldTotal = row.quantity + (freeRow?.quantity || 0);
@@ -1492,16 +1549,25 @@ export default function Dashboard() {
     };
 
     const mrpTotal = cartRows.reduce((acc, item) => {
-        return acc + Number(item.latestMRP) * Number(item.quantity);
+        const latest = Number(item.latestMRP);
+        const mrp = Number.isFinite(latest) && latest > 0 ? latest : Number(item.mrp);
+        const unit = Number.isFinite(mrp) && mrp > 0 ? mrp : Number(item.price) || 0;
+        return acc + unit * Number(item.quantity || 0);
     }, 0);
 
-    const saleTotal = cartRows.reduce((acc, item) => {
-        if (item.isOfferItem) {
-            return acc;
-        }
+    // Same unit the bill stores (latest sale price). `price` alone can sit above that, and cash was
+    // being collected on the higher figure.
+    const chargedUnit = (item) => {
+        if (!item || item.isOfferItem) return 0;
+        const qty = Number(item.quantity || 0);
+        const explicit = Number(item.totalPrice);
+        if (qty > 0 && Number.isFinite(explicit)) return explicit / qty;
+        const unit = Number(item.latestSalePrice ?? item.salePrice ?? item.price ?? 0);
+        return Number.isFinite(unit) ? unit : 0;
+    };
+    const chargedLineTotal = (item) => chargedUnit(item) * Number(item?.quantity || 0);
 
-        return acc + Number(item.totalPrice ?? (Number(item.price) * Number(item.quantity)));
-    }, 0);
+    const saleTotal = cartRows.reduce((acc, item) => acc + chargedLineTotal(item), 0);
 
     const discountPrice = 0;
     const discountTotal = mrpTotal - saleTotal + discountPrice;
@@ -1523,6 +1589,13 @@ export default function Dashboard() {
         resetRedeem,
         handleRedeemAll,
     } = useLoyaltyCart({ phone, cartRows, totalPay, isOnline });
+
+    // Scheme net is the evaluated invoice total (what gets printed), not cart price minus a discount
+    // that was worked out on a different unit price.
+    const netOnScreen =
+        schemePreview?.payable != null
+            ? Math.max(0, Number(schemePreview.payable) - Number(redeemDiscount || 0))
+            : Math.max(0, Number(netPayable || 0) - schemeDiscountOnScreen);
 
     const itemCount = cartRows.reduce((sum, item) => sum + Number(item.quantity || 0), 0);
 
@@ -1601,7 +1674,10 @@ export default function Dashboard() {
             renderCell: (params) =>
                 <div className="flex min-w-0 flex-col justify-center leading-tight">
                 <div className="flex items-center gap-2">
-                    <EllipsisText className="text-[15px]! font-semibold! text-app-text!" text={params.row.productName || "-"} />
+                    <EllipsisText
+                        className="text-[15px]! font-semibold! text-app-text!"
+                        text={`${params.row.productName || "-"}${saleUnit(params.row) ? ` ${saleUnit(params.row)}` : ""}`}
+                    />
                     {params.row.comboStatus === 'WITH_COMBO' && (
                         <Chip
                             label="Combo"
@@ -1645,7 +1721,7 @@ export default function Dashboard() {
                         return (
                             <span className="truncate text-xs font-semibold text-amber-700" title={`Scheme applied: ${names.join(", ")}`}>
                                 Scheme: {names.join(", ")}
-                                {info ? ` - ${info.qty} qty at ${priceFormat(info.unitPrice)}, saves ${priceFormat(info.discount)}` : ""}
+                                {info ? ` - ${info.qty} ${saleUnit(params.row) || "qty"} at ${priceFormat(info.unitPrice)}, saves ${priceFormat(info.discount)}` : ""}
                             </span>
                         );
                     })()}
@@ -1674,6 +1750,7 @@ export default function Dashboard() {
                     size="small"
                     disabled={
                         params.row.isOfferItem ||
+                        params.row.isWheelItem ||
                         Boolean(params.row.schemeAdds) ||
                         (
                             params.row.comboStatus === "WITHOUT_COMBO" &&
@@ -1699,6 +1776,7 @@ export default function Dashboard() {
                                 const row = cartRows[i];
                                 const locked =
                                     row.isOfferItem ||
+                                    row.isWheelItem ||
                                     Boolean(row.schemeAdds) ||
                                     (row.comboStatus === "WITHOUT_COMBO" &&
                                         row.comboMode === "WITHOUT" &&
@@ -1742,13 +1820,13 @@ export default function Dashboard() {
                 if (!info) {
                     return (
                         <Typography variant="body1" className="text-[15px]! font-semibold! text-app-text!">
-                            {priceFormat(params.row.price)}
+                            {priceFormat(chargedUnit(params.row))}
                         </Typography>
                     );
                 }
                 return (
                     <div className="flex flex-col justify-center leading-tight">
-                        <span className="text-xs text-gray-400 line-through">{priceFormat(params.row.price)}</span>
+                        <span className="text-xs text-gray-400 line-through">{priceFormat(chargedUnit(params.row))}</span>
                         <span className="text-[15px] font-semibold text-green-700">
                             {priceFormat(info.unitPrice)}
                             {info.qty < Number(params.row.quantity) ? ` x${info.qty}` : ""}
@@ -1763,9 +1841,7 @@ export default function Dashboard() {
             minWidth: 150,
             flex: 1,
             renderCell: (params) => {
-                const rowTotal = params.row.isOfferItem
-                    ? 0
-                    : (params.row.totalPrice ?? (params.row.price * params.row.quantity));
+                const rowTotal = chargedLineTotal(params.row);
                 const info = schemeInfoOf(params.row);
                 if (info && info.discount > 0) {
                     return (
@@ -3178,7 +3254,7 @@ export default function Dashboard() {
                                         <div className="flex flex-col items-center gap-0.5 rounded-lg bg-blue-50 py-2">
                                             <div className="text-sm font-semibold text-third-500">Net Payable</div>
                                             <div className="text-xl text-primary font-bold">
-                                                {priceFinalAmountFormat(Math.max(0, Number(netPayable || 0) - schemeDiscountOnScreen))}
+                                                {priceFinalAmountFormat(netOnScreen)}
                                             </div>
                                         </div>
                                         <div className="flex flex-col items-center gap-0.5">

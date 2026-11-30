@@ -31,7 +31,7 @@ const NumberSpinner = React.forwardRef(({
             inputRef.current?.select();
         }
     }));
-    const safeStep = Math.max(1, Number(step) || 1);
+    const safeStep = Number(step) > 0 ? Number(step) : 1;
 
     const clampValue = (nextValue) => {
         let safeValue = Math.max(min, Number(nextValue) || min);
@@ -43,6 +43,9 @@ const NumberSpinner = React.forwardRef(({
             if (Number.isFinite(max)) {
                 safeValue = Math.min(max, safeValue);
             }
+        }
+        if (safeStep < 1) {
+            safeValue = Math.round(safeValue * 1000) / 1000;
         }
         return safeValue;
     };
@@ -123,7 +126,7 @@ const NumberSpinner = React.forwardRef(({
                     value={numericValue}
                     type="number"
                     inputProps={{
-                        inputMode: 'numeric',
+                        inputMode: safeStep < 1 ? 'decimal' : 'numeric',
                         min,
                         max,
                         step: safeStep,

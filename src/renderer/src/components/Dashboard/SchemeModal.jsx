@@ -6,12 +6,22 @@ import { useAvailableScheme } from "../../../../kit/hooks/data/globalCoupon";
 import { roundToDecimals } from "../../../../kit/utils/priceFormat";
 import { initialLettersCapitalize } from "../../../../kit/utils/capital";
 
+// Unit price that makes qty × price equal the line total the billing screen adds up.
+const chargedUnitPrice = (item) => {
+    if (item.isOfferItem) return 0;
+    const qty = Number(item.quantity || 0);
+    const lineTotal = Number(item.totalPrice);
+    if (qty > 0 && Number.isFinite(lineTotal)) return roundToDecimals(lineTotal / qty);
+    return roundToDecimals(item.latestSalePrice ?? item.salePrice ?? item.price ?? 0);
+};
+
 const buildCouponItems = (cartRows) =>
     cartRows.map((item) => ({
         itemCode: item.itemCode || item.productCode,
         itemName: item.productName || item.itemName,
         qty: Number(item.quantity || 0),
-        salePrice: roundToDecimals(item.isOfferItem ? 0 : (item.latestSalePrice ?? item.salePrice ?? item.price ?? 0)),
+        salePrice: chargedUnitPrice(item),
+        isOfferFreeItem: Boolean(item.isOfferItem),
     }));
 
 const money = (value) =>
@@ -104,6 +114,8 @@ export default function SchemeModal({
     const isBillScheme = (scheme) => scheme.schemeType === "BILL_DISCOUNT";
     const itemKey = (item) => String(item.itemCode ?? item.barcode ?? "").trim().toLowerCase();
     const perSlabQty = (item) => Math.max(1, Number(item.qty) || 1);
+    // Loose sugar is weighed. The scheme gives that many kg exactly, not "up to" that many pieces.
+    const itemUnit = (item) => (/^loose\b/i.test(String(item?.itemName || item?.itemCode || "")) ? "kg" : "");
     const tickedSchemes = availableSchemeList.filter((scheme) => selectedSchemeIds.includes(Number(scheme.id)));
 
     // Quantity picked per item: what was edited here, else what is applied on the bill, else 1 unit of the item the
@@ -118,7 +130,7 @@ export default function SchemeModal({
         const items = scheme.items || [];
         const defaultCode = String(scheme.autoAddItems?.[0]?.itemCode ?? "").trim().toLowerCase();
         const target = items.find((item) => itemKey(item) === defaultCode) || items[0];
-        return target ? { [itemKey(target)]: 1 } : {};
+        return target ? { [itemKey(target)]: perSlabQty(target) } : {};
     };
     const qtyOf = (scheme, item) => Number(picksOf(scheme)[itemKey(item)]) || 0;
     const totalQtyOf = (scheme) => (scheme.items || []).reduce((sum, item) => sum + qtyOf(scheme, item), 0);
@@ -311,7 +323,7 @@ export default function SchemeModal({
                                 ["Bill amount", billSummary.billAmount, "text-third-950"],
                                 ["Eligible amount", billSummary.eligibleAmount, "text-third-950"],
                                 ["Picked offers take", itemTaken, "text-green-700"],
-                                ["Eligible left", Math.max(0, billSummary.eligibleAmount - itemTaken), "text-blue-700"],
+                                ["Eligible left", Math.max(0, roundToDecimals(billSummary.eligibleAmount - itemTaken)), "text-blue-700"],
                             ].map(([label, value, color]) => (
                                 <div key={label} className="rounded-lg border border-app-border bg-app-paper px-3 py-2">
                                     <div className="text-[11px] font-medium uppercase tracking-wide text-third-500">{label}</div>
@@ -411,6 +423,9 @@ export default function SchemeModal({
                                                 {schemeItems.map((item) => {
                                                     const qty = qtyOf(scheme, item);
                                                     const max = maxQtyFor(scheme, item);
+                                                    const unit = itemUnit(item);
+                                                    const slab = perSlabQty(item);
+                                                    const step = unit ? slab : 1;
                                                     return (
                                                         <div
                                                             key={itemKey(item)}
@@ -421,10 +436,12 @@ export default function SchemeModal({
                                                                     className={`break-words text-xs leading-snug ${qty > 0 ? "font-semibold text-third-950" : "text-third-600"}`}
                                                                 >
                                                                     {item.itemName || item.itemCode}
+                                                                    {unit ? ` ${unit}` : ""}
                                                                 </div>
                                                                 <div className="text-[11px] text-third-500">
-                                                                    max {max}
-                                                                    {perSlabQty(item) > 1 ? ` - ${perSlabQty(item)} per ${money(minBillOf(scheme))}` : ""}
+                                                                    {unit
+                                                                        ? `Exact ${slab} ${unit}`
+                                                                        : `max ${max}${slab > 1 ? ` - ${slab} per ${money(minBillOf(scheme))}` : ""}`}
                                                                 </div>
                                                             </div>
                                                             <div className="flex shrink-0 items-center gap-1">
@@ -432,18 +449,20 @@ export default function SchemeModal({
                                                                     type="button"
                                                                     aria-label={`Decrease ${item.itemName || item.itemCode}`}
                                                                     className="h-7 w-7 rounded-md border border-app-border bg-app-paper text-base font-bold leading-none disabled:opacity-40"
-                                                                    disabled={qty <= 0}
-                                                                    onClick={() => setPick(scheme, item, qty - 1)}
+                                                                    disabled={qty - step < slab}
+                                                                    onClick={() => setPick(scheme, item, qty - step)}
                                                                 >
                                                                     -
                                                                 </button>
-                                                                <span className="w-7 text-center text-sm font-bold">{qty}</span>
+                                                                <span className="min-w-7 px-1 text-center text-sm font-bold whitespace-nowrap">
+                                                                    {unit ? `${qty} ${unit}` : qty}
+                                                                </span>
                                                                 <button
                                                                     type="button"
                                                                     aria-label={`Increase ${item.itemName || item.itemCode}`}
                                                                     className="h-7 w-7 rounded-md border border-app-border bg-app-paper text-base font-bold leading-none disabled:opacity-40"
                                                                     disabled={qty >= max}
-                                                                    onClick={() => setPick(scheme, item, qty + 1)}
+                                                                    onClick={() => setPick(scheme, item, qty + step)}
                                                                 >
                                                                     +
                                                                 </button>
@@ -464,7 +483,13 @@ export default function SchemeModal({
                                         ) : (
                                             <div className="mt-2 line-clamp-2 text-xs text-third-600">
                                                 {schemeItems.length > 1 ? "Items: " : "Item: "}
-                                                {schemeItems.map((item) => item.itemName || item.itemCode).join(" / ")}
+                                                {schemeItems
+                                                    .map((item) => {
+                                                        const unit = itemUnit(item);
+                                                        const name = item.itemName || item.itemCode;
+                                                        return unit ? `${name} ${unit} · exact ${perSlabQty(item)} ${unit}` : name;
+                                                    })
+                                                    .join(" / ")}
                                             </div>
                                         )
                                     )}

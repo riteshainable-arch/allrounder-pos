@@ -280,7 +280,11 @@ ul:not([class]) {
     }
 
     #day-bill-slip-section {
-        width: 72mm;
+        position: absolute !important;
+        left: 5mm !important;
+        top: 0 !important;
+        width: 70mm !important;
+        margin: 0 !important;
         padding: 2mm 1mm !important;
         box-sizing: border-box;
     }

@@ -96,7 +96,7 @@ function AppShell({ mode, onModeChange }) {
 
         updateDateTime();
 
-        const interval = setInterval(updateDateTime, 60000);
+        const interval = setInterval(updateDateTime, 1000);
 
         return () => clearInterval(interval);
     }, []);
@@ -125,7 +125,7 @@ function AppShell({ mode, onModeChange }) {
                                         <KitIcon icon="tabler:clock" fontSize={20} />
                                     </div>
                                     <div className="text-lg font-bold leading-none text-app-text">
-                                        {format(currentDateTime, "hh:mm a")}
+                                        {format(currentDateTime, "hh:mm:ss a")}
                                     </div>
                                 </div>
                                 <div className="h-9 w-px bg-header-divider" />

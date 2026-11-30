@@ -117,7 +117,11 @@ export const normalizeOfferGroups = (items = [], offerBundles = []) => {
     const groupMap = new Map();
 
     items.forEach((item) => {
-        const groupId = item.offerGroupId ?? item.offer_group_id;
+        const storedGroup = item.offerGroupId ?? item.offer_group_id;
+        const applied = String(item.offerAppliedType || item.offerType || "").toUpperCase();
+        const groupId =
+            storedGroup ||
+            (!storedGroup && item.offerId && applied === "BILLING_SCHEME" ? `scheme:${item.offerId}` : null);
         if (!groupId) return;
 
         if (!groupMap.has(groupId)) {
@@ -167,6 +171,7 @@ export const normalizeOfferGroups = (items = [], offerBundles = []) => {
 export const isRealOfferBundle = (bundle = {}, items = []) => {
     const bundleItems = getBundleItems(bundle, items);
     if (bundleItems.length <= 1) return false;
+    if (String(bundle.offerGroupId || "").startsWith("scheme:")) return true;
 
     const hasFree = bundleItems.some((item) => item.isOfferFreeItem);
     const hasPaid = bundleItems.some((item) => !item.isOfferFreeItem);
@@ -176,26 +181,16 @@ export const isRealOfferBundle = (bundle = {}, items = []) => {
 export const findBundleForItem = (item, offerGroups = []) =>
     offerGroups.find((group) => getBundleRowIds(group).includes(item.id));
 
-export const applyPaidItemReturnQty = (item, items = [], bundle = {}, qty = 0) => {
+// Any return of an offer takes every line in that offer (paid, free, scheme) at its
+// full remaining qty, including loose decimals. A partial qty used to leave the offer on the bill.
+export const applyPaidItemReturnQty = (_item, items = [], bundle = {}, qty = 0) => {
     const bundleItems = getBundleItems(bundle, items);
-    const paidMax = getItemMaxReturnable(item);
-    const clampedPaid = Math.max(0, Math.min(paidMax, Number(qty) || 0));
-    const ratio = paidMax > 0 ? clampedPaid / paidMax : 0;
+    const takeAll = Number(qty) > 0;
     const patch = {};
 
     bundleItems.forEach((bundleItem) => {
-        patch[bundleItem.id] = Math.round(getItemMaxReturnable(bundleItem) * ratio);
+        patch[bundleItem.id] = takeAll ? getItemMaxReturnable(bundleItem) : 0;
     });
-
-    let sum = Object.values(patch).reduce((acc, value) => acc + value, 0);
-    const expectedTotal = Math.round(
-        getBundleMaxReturnQty(bundle, items) * ratio
-    );
-
-    if (sum !== expectedTotal && bundleItems.length) {
-        const paidItem = bundleItems.find((row) => !row.isOfferFreeItem) || bundleItems[0];
-        patch[paidItem.id] += expectedTotal - sum;
-    }
 
     return patch;
 };
