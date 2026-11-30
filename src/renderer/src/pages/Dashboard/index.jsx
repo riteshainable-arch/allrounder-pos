@@ -525,15 +525,51 @@ export default function Dashboard() {
         return ids.some((id) => rowIds.includes(id));
     };
 
-    const claimWheelRow = (row, ticketNo) => ({
-        ...row,
-        quantity: 1,
-        isWheelItem: true,
-        wheelTicketNo: ticketNo || row.wheelTicketNo || "",
-    });
+    // Wheel prize unit price: coupon sale-print wins; otherwise % / flat off MRP (same as backend _wheelTargetUnit).
+    const wheelUnitPrice = (coupon, itemCode, mrp) => {
+        const code = String(itemCode || "").trim().toLowerCase();
+        const prices =
+            coupon?.itemSalePrices && typeof coupon.itemSalePrices === "object" ? coupon.itemSalePrices : null;
+        if (prices && code) {
+            const key = Object.keys(prices).find((entry) => String(entry).trim().toLowerCase() === code);
+            if (key != null) {
+                const amount = Number(prices[key]);
+                if (Number.isFinite(amount)) return roundToDecimals(Math.max(0, amount));
+            }
+        }
+        const base = Number(mrp);
+        const discount = Number(coupon?.discountValue);
+        if (!Number.isFinite(base) || base <= 0 || !Number.isFinite(discount)) return null;
+        let off = coupon?.discountType === "PERCENTAGE" ? (base * discount) / 100 : discount;
+        const cap = Number(coupon?.maxDiscountAmount);
+        if (coupon?.discountType === "PERCENTAGE" && Number.isFinite(cap) && cap > 0) {
+            off = Math.min(off, cap);
+        }
+        return roundToDecimals(Math.max(0, base - off));
+    };
 
-    // Wheel coupon bill: one prize unit. If that item is already on the bill, keep that row (qty 1) instead of adding another.
-    const handleEnsureWheelItem = async (wheelItem, ticketNo) => {
+    const claimWheelRow = (row, ticketNo, unitPrice = null) => {
+        const priced = unitPrice != null && Number.isFinite(Number(unitPrice));
+        const price = priced ? roundToDecimals(Math.max(0, Number(unitPrice))) : null;
+        return {
+            ...row,
+            quantity: 1,
+            isWheelItem: true,
+            wheelTicketNo: ticketNo || row.wheelTicketNo || "",
+            ...(priced
+                ? {
+                      price,
+                      salePrice: price,
+                      latestSalePrice: price,
+                      totalPrice: price,
+                      withoutOfferPrice: row.withoutOfferPrice ?? row.latestSalePrice ?? row.salePrice ?? row.price,
+                  }
+                : {}),
+        };
+    };
+
+    // Wheel coupon bill: one prize unit at wheel sale price (₹0 when sale print / 100% MRP). Qty locked to 1.
+    const handleEnsureWheelItem = async (wheelItem, ticketNo, coupon = null) => {
         const code = String(wheelItem?.itemCode ?? "").trim().toLowerCase();
         const barcodes = (wheelItem?.barcodes || []).map((barcode) => String(barcode || "").trim().toLowerCase()).filter(Boolean);
         if (!code && !barcodes.length && !(wheelItem?.itemCodes || []).length) return cartRows;
@@ -550,22 +586,36 @@ export default function Dashboard() {
             }
         }
 
+        const resolvePrice = (row) =>
+            wheelUnitPrice(
+                coupon,
+                row?.itemCode || row?.productCode || wheelItem?.itemCode,
+                row?.latestMRP ?? row?.mrp ?? 0
+            );
+
         let nextRows = cartRows;
         setCartRows((prev) => {
             const existing = prev.find((row) => matches(row) || (product && sameWheelProduct(row, product)));
             if (existing) {
-                nextRows = existing.isWheelItem && Number(existing.quantity) === 1
-                    ? prev
-                    : prev.map((row) => (row.id === existing.id ? claimWheelRow(row, ticketNo) : row));
+                nextRows = prev.map((row) =>
+                    row.id === existing.id ? claimWheelRow(row, ticketNo, resolvePrice(row)) : row
+                );
                 return nextRows;
             }
             if (!product) {
                 nextRows = prev;
                 return prev;
             }
-            const wheelProduct = { ...product, isWheelItem: true, wheelTicketNo: ticketNo || "" };
+            const unitPrice = resolvePrice(product);
+            const wheelProduct = claimWheelRow(
+                { ...product, isWheelItem: true, wheelTicketNo: ticketNo || "" },
+                ticketNo,
+                unitPrice
+            );
             nextRows = updateNormalRow(prev, wheelProduct, 1).map((row) =>
-                String(row.id) === String(wheelProduct.id) && !row.isOfferItem ? claimWheelRow(row, ticketNo) : row
+                String(row.id) === String(wheelProduct.id) && !row.isOfferItem
+                    ? claimWheelRow(row, ticketNo, unitPrice)
+                    : row
             );
             return nextRows;
         });
@@ -575,8 +625,8 @@ export default function Dashboard() {
         return nextRows;
     };
 
-    // Cashier picked the wheel coupon (customer number + ticket verified): put the prize item on the bill and
-    // remember the ticket + coupon. Collect Payment applies them. The same ticket is not added twice.
+    // Cashier picked the wheel coupon (customer number + ticket verified): put the prize item on the bill at
+    // wheel price and remember the ticket + coupon. Collect Payment still validates for redemption.
     const handleWheelPick = async ({ coupon, ticketNo }) => {
         setShowWheelTicket(false);
         const ticket = String(ticketNo || "").trim();
@@ -590,14 +640,20 @@ export default function Dashboard() {
             toast.error("Ye wheel ticket pehle se apply hai.");
             return;
         }
-        if (prize) await handleEnsureWheelItem(prize, ticket);
+        if (prize) await handleEnsureWheelItem(prize, ticket, coupon);
         setWheelSelection({
             ticketNo,
             couponCode: coupon.code,
             couponName: coupon.name,
             phone: String(phone || "").trim(),
         });
-        toast.success(`Wheel coupon ${coupon.code} selected for ticket ${ticketNo}. Press Collect Payment.`);
+        toast.success(`Wheel ${coupon.code} selected for ticket ${ticketNo}.`);
+    };
+
+    // Clear wheel ticket selection and remove prize item(s) added for the wheel.
+    const handleClearWheel = () => {
+        setWheelSelection(null);
+        setCartRows((prev) => prev.filter((row) => !row.isWheelItem));
     };
 
     // Loyalty reward items: products the customer takes FREE for loyalty points. They live in the cart as free rows
@@ -1708,6 +1764,23 @@ export default function Dashboard() {
                             color="warning"
                             size="small"
                             className="text-xs! p-0!"
+                        />
+                    )}
+                    {params.row.isWheelItem && (
+                        <Chip
+                            label={
+                                Number(params.row.latestSalePrice ?? params.row.salePrice ?? params.row.price ?? 0) === 0
+                                    ? params.row.wheelTicketNo
+                                        ? `Ticket FREE · ${params.row.wheelTicketNo}`
+                                        : "Ticket · FREE"
+                                    : params.row.wheelTicketNo
+                                      ? `Ticket · ${params.row.wheelTicketNo}`
+                                      : "Wheel Ticket"
+                            }
+                            color="info"
+                            size="small"
+                            className="text-xs! p-0!"
+                            title="This product was added from a wheel ticket"
                         />
                     )}
                 </div>
@@ -3306,7 +3379,7 @@ export default function Dashboard() {
                                             type="button"
                                             variant="text"
                                             className="w-auto"
-                                            onClick={() => setWheelSelection(null)}
+                                            onClick={handleClearWheel}
                                         >
                                             Remove
                                         </KitButton>
@@ -3539,6 +3612,7 @@ export default function Dashboard() {
                             appliedSchemes={appliedSchemes}
                             onAppliedSchemesChange={setAppliedSchemes}
                             onEnsureWheelItem={handleEnsureWheelItem}
+                            onClearWheel={handleClearWheel}
                             wheelSelection={wheelSelection}
                             onGenerateInvoice={handleGenerateBill}
                             isSaving={isSavingBillLoading}

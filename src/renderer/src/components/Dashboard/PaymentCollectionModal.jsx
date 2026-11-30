@@ -103,6 +103,7 @@ export default function PaymentCollectionModal({
     appliedSchemes = [],
     onAppliedSchemesChange,
     onEnsureWheelItem,
+    onClearWheel,
     wheelSelection = null,
 }) {
     const cashRef = useRef(null);
@@ -357,6 +358,7 @@ export default function PaymentCollectionModal({
     };
 
     const handleRemoveCoupon = () => {
+        const wasWheel = Boolean(couponValidation?.wheelTicketNo || wheelSelection?.ticketNo);
         couponValidationRequestRef.current += 1;
         setCouponValidation(null);
         setCouponInputValue("");
@@ -366,6 +368,10 @@ export default function PaymentCollectionModal({
         setPaymentRows(
             createDefaultPaymentRows(Math.max(0, amountDueBeforeCoupon - srnAmount))
         );
+        // Wheel ticket remove → prize item + billing-screen selection clear.
+        if (wasWheel) {
+            onClearWheel?.();
+        }
     };
 
     useEffect(() => {
@@ -491,7 +497,7 @@ export default function PaymentCollectionModal({
         }
         let rows = cartRows;
         if (prize && onEnsureWheelItem) {
-            rows = (await onEnsureWheelItem(prize, ticket)) || rows;
+            rows = (await onEnsureWheelItem(prize, ticket, coupon)) || rows;
         }
         await handleApplyCoupon(coupon.code, { wheelTicketNo: ticketNo, items: buildCouponItems(rows) });
     };
@@ -500,7 +506,10 @@ export default function PaymentCollectionModal({
         const wheelTicketNo = options?.wheelTicketNo || null;
         const requestId = ++couponValidationRequestRef.current;
         const trimmedValue = (typeof codeOverride === "string" ? codeOverride : couponInputValue).trim();
-        if (typeof codeOverride === "string") setCouponInputValue(trimmedValue);
+        // Wheel codes stay out of the normal coupon box — only typed coupons fill it.
+        if (typeof codeOverride === "string" && !wheelTicketNo) {
+            setCouponInputValue(trimmedValue);
+        }
 
         if (!trimmedValue) {
             setCouponValidation(null);
@@ -525,6 +534,7 @@ export default function PaymentCollectionModal({
 
             if (!validation?.isValid) {
                 setCouponValidation(null);
+                if (!wheelTicketNo) setCouponInputValue(trimmedValue);
                 setPaymentRows(
                     createDefaultPaymentRows(Math.max(0, amountDueBeforeCoupon - srnAmount))
                 );
@@ -537,7 +547,11 @@ export default function PaymentCollectionModal({
                 return;
             }
 
+            if (wheelTicketNo) {
+                setCouponInputValue("");
+            }
             setCouponValidation(wheelTicketNo ? { ...validation, wheelTicketNo } : validation);
+            // Wheel discount = salePrice − couponSalePrice (MRP % / sale print). May be the full sale when target is 0.
             setPaymentRows(
                 createDefaultPaymentRows(
                     Math.max(
@@ -548,7 +562,7 @@ export default function PaymentCollectionModal({
             );
             setCouponMessage(
                 wheelTicketNo
-                    ? `Wheel coupon applied (ticket ${wheelTicketNo}).`
+                    ? `Wheel applied (ticket ${wheelTicketNo}).`
                     : response?.message || "Coupon applied."
             );
             setCouponMessageIsError(false);
@@ -556,6 +570,11 @@ export default function PaymentCollectionModal({
             if (requestId !== couponValidationRequestRef.current) return;
 
             setCouponValidation(null);
+            if (!wheelTicketNo) {
+                // keep typed coupon code for retry
+            } else {
+                setCouponInputValue("");
+            }
             setPaymentRows(
                 createDefaultPaymentRows(Math.max(0, amountDueBeforeCoupon - srnAmount))
             );
@@ -652,6 +671,14 @@ export default function PaymentCollectionModal({
                 amount: roundToWholeRupee(Number(row.amount)),
             }));
 
+        // Free / ₹0 bill (e.g. 100% wheel prize): still log a cash payment of 0.
+        if (collectionPayable === 0 && payments.length === 0) {
+            payments.push({
+                mode: paymentMethodConst.CASH,
+                amount: 0,
+            });
+        }
+
         if (srnAmount > 0 && walletDetails?.data?.srnNumber) {
             payments.push({
                 paymentMode: "srn_adjustment",
@@ -669,7 +696,7 @@ export default function PaymentCollectionModal({
             });
         }
 
-        const uniqueModes = [...new Set(payments.map((p) => p.mode))];
+        const uniqueModes = [...new Set(payments.map((p) => p.mode).filter(Boolean))];
         let paymentMethod = paymentMethodConst.CASH;
         if (uniqueModes.length > 1) {
             paymentMethod = paymentMethodConst.MIXED;
@@ -677,21 +704,30 @@ export default function PaymentCollectionModal({
             paymentMethod = uniqueModes[0];
         }
 
+        const wheelTicketNo =
+            (couponValidation?.isValid && couponValidation?.wheelTicketNo) ||
+            wheelSelection?.ticketNo ||
+            null;
+        const couponCode =
+            couponValidation?.coupon?.code ||
+            (wheelTicketNo ? wheelSelection?.couponCode : null) ||
+            null;
+
         return {
             payments,
             paymentMethod,
-            totalReceived: roundToWholeRupee(totalReceived),
+            totalReceived: roundToWholeRupee(collectionPayable === 0 ? 0 : totalReceived),
             remainingAmount: roundToWholeRupee(remainingAmount),
             balanceToReturn: roundToWholeRupee(balanceToReturn),
             cashTendered: roundToWholeRupee(hasCashPayment ? cashAmount : 0),
-            cashAmount: roundToWholeRupee(cashAmount),
+            cashAmount: roundToWholeRupee(collectionPayable === 0 ? 0 : cashAmount),
             isCreditSale: hasCreditSale,
             loyaltyRedeem: Number(loyaltyRedeemPoints || 0),
             loyaltyRedeemPoints: Number(loyaltyRedeemPoints || 0),
             loyaltyRedeemed: roundToWholeRupee(Number(loyaltyRedeemDiscount || 0)),
             netPayable: roundToWholeRupee(collectionPayable),
-            couponCode: couponValidation?.coupon?.code || null,
-            wheelTicketNo: couponValidation?.isValid ? couponValidation?.wheelTicketNo || null : null,
+            couponCode,
+            wheelTicketNo,
             couponDiscountAmount: roundToWholeRupee(couponDiscountAmount),
             schemeDiscountAmount: roundToDecimals(schemeDiscountAmount),
             billingSchemeIds: schemeDiscountAmount > 0 ? schemeBill?.billingSchemeIds ?? [] : [],
@@ -1015,12 +1051,12 @@ export default function PaymentCollectionModal({
                                 </KitButton>
                             </div>
                         </div>
-                        {!isWheelApplied && (
+                        {!isWheelApplied && !wheelSelection?.ticketNo && (
                         <div className="relative flex items-center gap-3 rounded-lg border border-dashed border-app-border bg-calendar-bg px-3 py-2">
                             <ShortcutBadge shortcut="o" className="top-0 -right-4!" />
                             <div className="w-28 shrink-0">
                                 <div className="text-sm font-semibold text-third-800">Coupon</div>
-                                <div className="text-[11px] text-third-500">Optional wallet credit</div>
+                                <div className="text-[11px] text-third-500">Optional discount code</div>
                             </div>
                             <div className="flex-1 flex gap-2">
                                 <KitTextField
@@ -1238,11 +1274,11 @@ export default function PaymentCollectionModal({
                             `-${priceFormat(loyaltyRedeemDiscount)}`,
                             "text-green-700!"
                         )}
-                    {couponDiscountAmount > 0 && (
+                    {(couponDiscountAmount !== 0 || isWheelApplied) && (
                         <div className="flex items-center justify-between gap-2 py-0.5 text-xs leading-4">
                             <span>{isWheelApplied ? "Wheel Discount" : "Coupon Discount"}</span>
                             <div className="flex items-center gap-1">
-                                <Tooltip title={isWheelApplied ? "Remove wheel coupon" : "Remove applied coupon"}>
+                                <Tooltip title={isWheelApplied ? "Remove wheel (and prize item)" : "Remove applied coupon"}>
                                     <IconButton
                                         size="small"
                                         onClick={handleRemoveCoupon}
@@ -1252,8 +1288,9 @@ export default function PaymentCollectionModal({
                                         <KitIcon icon="tabler:trash" className="text-sm" />
                                     </IconButton>
                                 </Tooltip>
-                                <span className="font-semibold text-green-700!">
-                                    -{priceFormat(couponDiscountAmount)}
+                                <span className={`font-semibold ${couponDiscountAmount >= 0 ? "text-green-700!" : "text-amber-700!"}`}>
+                                    {couponDiscountAmount >= 0 ? "-" : "+"}
+                                    {priceFormat(Math.abs(couponDiscountAmount))}
                                 </span>
                             </div>
                         </div>
