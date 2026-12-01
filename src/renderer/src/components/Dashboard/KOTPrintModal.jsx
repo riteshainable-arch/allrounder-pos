@@ -739,8 +739,7 @@ const KOTPrintModal = ({ isOpen, onClose, selectedItems: selectedItemsProp, auto
                                             <div className="flex justify-between">
                                                 <span>Points redeemed</span>
                                                 <span className="font-bold">
-                                                    −{selectedItems.loyalty.redeemedPoints} pts (
-                                                    {priceFormat(selectedItems.loyalty.redeemDiscount || 0)})
+                                                    −{selectedItems.loyalty.redeemedPoints} pts
                                                 </span>
                                             </div>
                                         )}
@@ -748,12 +747,7 @@ const KOTPrintModal = ({ isOpen, onClose, selectedItems: selectedItemsProp, auto
                                             <div className="flex justify-between">
                                                 <span>New balance</span>
                                                 <span className="font-bold">
-                                                    {selectedItems.loyalty.balanceAfter} pts (≈{" "}
-                                                    {priceFormat(
-                                                        Number(selectedItems.loyalty.balanceAfter || 0) *
-                                                            Number(selectedItems.loyalty.pointsToRupeeRate || 0.5)
-                                                    )}
-                                                    )
+                                                    {selectedItems.loyalty.balanceAfter} pts
                                                 </span>
                                             </div>
                                         )}

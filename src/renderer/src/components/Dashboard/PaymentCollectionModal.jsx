@@ -51,12 +51,33 @@ const createDefaultPaymentRows = (netPayable) => {
 ];
 };
 
-const chargedUnitPrice = (item) => {
-    if (item.isOfferItem) return 0;
+const baseChargedUnitPrice = (item) => {
+    if (item.isOfferItem || item.isOfferFreeItem) return 0;
+    if (item.schemeAdds || item.schemeUnitPrice != null) {
+        return roundToDecimals(item.originalSalePrice ?? item.latestSalePrice ?? item.salePrice ?? item.price ?? 0);
+    }
     const qty = Number(item.quantity || 0);
     const lineTotal = Number(item.totalPrice);
     if (qty > 0 && Number.isFinite(lineTotal)) return roundToDecimals(lineTotal / qty);
     return roundToDecimals(item.latestSalePrice ?? item.salePrice ?? item.price ?? 0);
+};
+
+// Evaluate must see original sale prices on scheme lines (not ₹0), otherwise free slabs cannot be priced.
+const chargedUnitPrice = (item) => baseChargedUnitPrice(item);
+
+const schemeAwareLineTotal = (item) => {
+    if (item.isOfferItem || item.isOfferFreeItem) return 0;
+    const qty = Number(item.quantity || 0);
+    if (qty <= 0) return 0;
+    const unit = baseChargedUnitPrice(item);
+    const schemeAddQty = Object.values(item.schemeAdds || {}).reduce((sum, q) => sum + (Number(q) || 0), 0);
+    if (schemeAddQty <= 0 && item.schemeUnitPrice == null) return unit * qty;
+    const baseQty = item.schemeAdds ? Math.max(0, Number(item.schemeBaseQty) || 0) : qty;
+    const schemeUnit = item.schemeUnitPrice != null ? Number(item.schemeUnitPrice) : baseQty <= 0 ? 0 : unit;
+    const paidQty = Math.min(qty, baseQty);
+    const giftQty = Math.min(Math.max(0, qty - paidQty), schemeAddQty || Math.max(0, qty - paidQty));
+    const leftoverQty = Math.max(0, qty - paidQty - giftQty);
+    return paidQty * unit + giftQty * (Number.isFinite(schemeUnit) ? schemeUnit : 0) + leftoverQty * unit;
 };
 
 const buildCouponItems = (cartRows) =>
@@ -66,7 +87,7 @@ const buildCouponItems = (cartRows) =>
         qty: Number(item.quantity || 0),
         mrp: roundToDecimals(item.latestMRP ?? item.mrp ?? 0),
         salePrice: chargedUnitPrice(item),
-        isOfferFreeItem: Boolean(item.isOfferItem),
+        isOfferFreeItem: Boolean(item.isOfferItem || item.isOfferFreeItem),
     }));
 
 export const buildEvaluateCouponItems = (cartRows) =>
@@ -77,8 +98,12 @@ export const buildEvaluateCouponItems = (cartRows) =>
         itemName: item.productName || item.itemName,
         qty: Number(item.quantity || 0),
         mrp: roundToDecimals(item.latestMRP ?? item.mrp ?? 0),
+        // Send original sale price so backend can apply the scheme unit (₹0 for free).
         salePrice: chargedUnitPrice(item),
+        originalSalePrice: chargedUnitPrice(item),
         isOfferFreeItem: Boolean(item.isOfferItem),
+        isBillingSchemeItem: Boolean(item.isBillingSchemeItem || item.schemeAdds),
+        billingSchemeId: item.schemeAdds ? Number(Object.keys(item.schemeAdds)[0]) : item.billingSchemeId,
     }));
 
 export default function PaymentCollectionModal({
@@ -100,6 +125,7 @@ export default function PaymentCollectionModal({
     cartRows = [],
     storeId,
     onSyncSchemeItems,
+    onApplySchemePrices,
     appliedSchemes = [],
     onAppliedSchemesChange,
     onEnsureWheelItem,
@@ -164,16 +190,8 @@ export default function PaymentCollectionModal({
         [payableAfterDiscounts, srnAmount]
     );
 
-    // Cart total of the rows, used to estimate the new net payable right after scheme items are added / removed
-    // (the parent re-renders with the real netPayable a moment later).
-    const rowsTotal = (rows) =>
-        rows.reduce(
-            (sum, item) =>
-                item.isOfferItem
-                    ? sum
-                    : sum + Number(item.totalPrice ?? Number(item.price || 0) * Number(item.quantity || 0)),
-            0
-        );
+    // Cart total after scheme-aware pricing (free scheme qty does not inflate payable).
+    const rowsTotal = (rows) => rows.reduce((sum, item) => sum + schemeAwareLineTotal(item), 0);
 
     const resetState = () => {
         onSyncSchemeItems?.([]);
@@ -265,18 +283,21 @@ export default function PaymentCollectionModal({
             const rawPayable = Number(evaluation.payableAfterSchemes);
             const payableKnown = Number.isFinite(rawPayable);
             setSchemePayable(payableKnown ? rawPayable : null);
+            // Write evaluated scheme unit prices (₹0 for free) back onto cart lines so Pay Amount
+            // / net payable stay on the real bill, not the pre-scheme sale price.
+            if (Array.isArray(evaluation.cartItems) && evaluation.cartItems.length) {
+                onApplySchemePrices?.(evaluation.cartItems);
+            }
+            const hasItemSchemeCart =
+                Number(evaluation.itemSchemeDiscount || 0) > 0 && Array.isArray(evaluation.cartItems);
             setSchemeBill(
-                schemeDiscount > 0
+                schemeDiscount > 0 || hasItemSchemeCart
                     ? {
                           // Every stacked bill discount, in the order they were taken off.
                           billingSchemeIds: (Array.isArray(evaluation.billDiscounts) ? evaluation.billDiscounts : [])
                               .map((bill) => Number(bill.schemeId))
                               .filter(Boolean),
-                          cartItems:
-                              Number(evaluation.itemSchemeDiscount || 0) > 0 &&
-                              Array.isArray(evaluation.cartItems)
-                                  ? evaluation.cartItems
-                                  : null,
+                          cartItems: hasItemSchemeCart ? evaluation.cartItems : null,
                           // Every scheme that gave a discount, for the printed bill.
                           breakdown: (Array.isArray(evaluation.schemes) ? evaluation.schemes : [])
                               .filter((scheme) => scheme.status === "APPLIED" && Number(scheme.discountAmount) > 0)
@@ -1267,7 +1288,10 @@ export default function PaymentCollectionModal({
                 </div> */}
 
                 <div className="rounded-lg border border-app-border bg-third-50 px-3 py-1">
-                    {summaryRow("Total Bill Amount", priceFormat(invoiceTotal))}
+                    {summaryRow(
+                        "Total Bill Amount",
+                        priceFormat(schemePayable != null ? schemePayable : invoiceTotal)
+                    )}
                     {Number(loyaltyRedeemDiscount) > 0 &&
                         summaryRow(
                             "Loyalty Redeemed",

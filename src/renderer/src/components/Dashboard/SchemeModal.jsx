@@ -6,9 +6,13 @@ import { useAvailableScheme } from "../../../../kit/hooks/data/globalCoupon";
 import { roundToDecimals } from "../../../../kit/utils/priceFormat";
 import { initialLettersCapitalize } from "../../../../kit/utils/capital";
 
-// Unit price that makes qty × price equal the line total the billing screen adds up.
+// Original sale unit for scheme eligibility. Free scheme gift rows still send their original
+// price so the backend can unlock on paid goods only (it excludes ITEM_PRICE candidates).
 const chargedUnitPrice = (item) => {
     if (item.isOfferItem) return 0;
+    if (item.schemeAdds || item.schemeUnitPrice != null) {
+        return roundToDecimals(item.originalSalePrice ?? item.latestSalePrice ?? item.salePrice ?? item.price ?? 0);
+    }
     const qty = Number(item.quantity || 0);
     const lineTotal = Number(item.totalPrice);
     if (qty > 0 && Number.isFinite(lineTotal)) return roundToDecimals(lineTotal / qty);
@@ -21,7 +25,9 @@ const buildCouponItems = (cartRows) =>
         itemName: item.productName || item.itemName,
         qty: Number(item.quantity || 0),
         salePrice: chargedUnitPrice(item),
+        originalSalePrice: chargedUnitPrice(item),
         isOfferFreeItem: Boolean(item.isOfferItem),
+        isBillingSchemeItem: Boolean(item.isBillingSchemeItem || item.schemeAdds),
     }));
 
 const money = (value) =>

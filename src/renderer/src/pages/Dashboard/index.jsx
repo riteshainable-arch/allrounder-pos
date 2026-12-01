@@ -9,7 +9,7 @@ import { EllipsisText } from "../../../../kit/utils/ellipsisText";
 import KitIcon from "../../../../kit/components/KitIcon/KitIcon";
 import QrCodeScannerIcon from "@mui/icons-material/QrCodeScanner";
 import { components } from "react-select";
-import PlaceholderImage from "../../../../../resources/image_palceholder.png";
+// import PlaceholderImage from "../../../../../resources/image_palceholder.png"; // recommendations (unused for now)
 import DeleteIcon from "@mui/icons-material/Delete";
 import PersonIcon from "@mui/icons-material/Person";
 import LogoutIcon from "@mui/icons-material/Logout";
@@ -742,7 +742,14 @@ export default function Dashboard() {
     const [schemePreviewState, setSchemePreviewState] = useState(null);
     const appliedSchemeIdsKey = appliedSchemes.map((scheme) => Number(scheme.id)).join(",");
     const cartSignature = JSON.stringify(
-        cartRows.map((row) => [row.id, row.quantity, row.price, row.isOfferItem ? 1 : 0])
+        cartRows.map((row) => [
+            row.id,
+            row.quantity,
+            row.price,
+            row.schemeUnitPrice,
+            row.isOfferItem ? 1 : 0,
+            Object.values(row.schemeAdds || {}).reduce((sum, qty) => sum + (Number(qty) || 0), 0),
+        ])
     );
     useEffect(() => {
         if (!appliedSchemeIdsKey || !cartRows.length) return undefined;
@@ -817,8 +824,30 @@ export default function Dashboard() {
     const clearSchemeRows = (rows, keepStale = false) =>
         rows.flatMap((row) => {
             if (!row.schemeAdds) return [row];
-            const { schemeAdds: _adds, schemeBaseQty: _base, ...rest } = row;
-            if (Number(row.schemeBaseQty) > 0) return [{ ...rest, quantity: row.schemeBaseQty }];
+            const {
+                schemeAdds: _adds,
+                schemeBaseQty: _base,
+                schemeUnitPrice: _schemeUnit,
+                isBillingSchemeItem: _schemeFlag,
+                originalSalePrice: _original,
+                isOfferFreeItem: _free,
+                ...rest
+            } = row;
+            if (Number(row.schemeBaseQty) > 0) {
+                return [
+                    {
+                        ...rest,
+                        quantity: row.schemeBaseQty,
+                        ...(Number.isFinite(Number(row.originalSalePrice))
+                            ? {
+                                  price: row.originalSalePrice,
+                                  salePrice: row.originalSalePrice,
+                                  latestSalePrice: row.originalSalePrice,
+                              }
+                            : {}),
+                    },
+                ];
+            }
             // Stale rows keep their place in the list while the offers are put back; the ones nobody claims are dropped.
             return keepStale ? [{ ...rest, schemeStale: true }] : [];
         });
@@ -860,6 +889,13 @@ export default function Dashboard() {
                                   quantity: currentQty + qty,
                                   schemeAdds: { ...(isStale ? {} : existingRow.schemeAdds || {}), [schemeId]: qty },
                                   schemeBaseQty: baseQty,
+                                  originalSalePrice:
+                                      cleanRow.originalSalePrice ??
+                                      Number(cleanRow.latestSalePrice ?? cleanRow.salePrice ?? cleanRow.price ?? 0),
+                                  // Scheme-added qty is not charged until /evaluate sets the real unit
+                                  // (₹0 for free gifts). Stops Pay Amount jumping on apply.
+                                  schemeUnitPrice: cleanRow.schemeUnitPrice ?? 0,
+                                  isBillingSchemeItem: true,
                               }
                             : row
                     );
@@ -901,9 +937,18 @@ export default function Dashboard() {
                     }
                     : product;
 
+                // Offer-created rows start at scheme unit 0 so a free ITEM_PRICE gift does not
+                // inflate Pay Amount before /evaluate returns the real scheme price.
                 nextRows = updateNormalRow(nextRows, baseProduct, qty).map((row) =>
                     String(row.id) === String(baseProduct.id) && !row.isOfferItem
-                        ? { ...row, schemeAdds: { [schemeId]: qty }, schemeBaseQty: 0 }
+                        ? {
+                              ...row,
+                              schemeAdds: { [schemeId]: qty },
+                              schemeBaseQty: 0,
+                              originalSalePrice: Number(row.latestSalePrice ?? row.salePrice ?? row.price ?? 0),
+                              schemeUnitPrice: 0,
+                              isBillingSchemeItem: true,
+                          }
                         : row
                 );
             }
@@ -912,6 +957,41 @@ export default function Dashboard() {
         nextRows = nextRows.filter((row) => !row.schemeStale);
         setCartRows(nextRows);
         return nextRows;
+    };
+
+    // After /evaluate, stamp scheme unit prices onto matching cart rows (₹0 for 100% free).
+    const handleApplySchemePrices = (evaluatedCartItems = []) => {
+        if (!Array.isArray(evaluatedCartItems) || !evaluatedCartItems.length) return;
+        setCartRows((prev) =>
+            prev.map((row) => {
+                const code = String(row.itemCode ?? row.productCode ?? "").trim().toLowerCase();
+                if (!code || (!row.schemeAdds && !row.isBillingSchemeItem)) return row;
+                const schemeLines = evaluatedCartItems.filter((line) => {
+                    const lineCode = String(line.itemCode ?? line.productCode ?? "").trim().toLowerCase();
+                    return line.isBillingSchemeItem && lineCode === code;
+                });
+                if (!schemeLines.length) return row;
+                const schemeQty = schemeLines.reduce(
+                    (sum, line) => sum + (Number(line.quantity ?? line.qty) || 0),
+                    0
+                );
+                const discount = schemeLines.reduce(
+                    (sum, line) => sum + (Number(line.offerDiscountAmount) || 0),
+                    0
+                );
+                const original =
+                    Number(schemeLines[0]?.originalSalePrice) ||
+                    Number(row.originalSalePrice ?? row.latestSalePrice ?? row.salePrice ?? row.price ?? 0);
+                const schemeUnit = schemeQty > 0 ? Math.max(0, roundToDecimals(original - discount / schemeQty)) : 0;
+                return {
+                    ...row,
+                    originalSalePrice: original,
+                    schemeUnitPrice: schemeUnit,
+                    isBillingSchemeItem: true,
+                    isOfferFreeItem: schemeUnit <= 0 && Number(row.schemeBaseQty || 0) <= 0,
+                };
+            })
+        );
     };
 
     const handleProductSelect = (productArg, selectedPriceLayer = null, addQty = 1) => {
@@ -1613,15 +1693,51 @@ export default function Dashboard() {
 
     // Same unit the bill stores (latest sale price). `price` alone can sit above that, and cash was
     // being collected on the higher figure.
-    const chargedUnit = (item) => {
-        if (!item || item.isOfferItem) return 0;
+    const baseChargedUnit = (item) => {
+        if (!item || item.isOfferItem || item.isOfferFreeItem) return 0;
         const qty = Number(item.quantity || 0);
         const explicit = Number(item.totalPrice);
+        // Scheme-priced rows keep original sale in latestSalePrice and scheme unit in schemeUnitPrice /
+        // salePrice — never divide a mixed totalPrice across free + paid qty.
+        if (item.schemeAdds || item.schemeUnitPrice != null) {
+            const unit = Number(item.originalSalePrice ?? item.latestSalePrice ?? item.salePrice ?? item.price ?? 0);
+            return Number.isFinite(unit) ? unit : 0;
+        }
         if (qty > 0 && Number.isFinite(explicit)) return explicit / qty;
         const unit = Number(item.latestSalePrice ?? item.salePrice ?? item.price ?? 0);
         return Number.isFinite(unit) ? unit : 0;
     };
-    const chargedLineTotal = (item) => chargedUnit(item) * Number(item?.quantity || 0);
+    // ITEM_PRICE / free scheme qty must not inflate Pay Amount. Paid scanned qty stays at sale price;
+    // scheme-added qty uses evaluated scheme unit (₹0 for 100% free).
+    const chargedLineTotal = (item) => {
+        if (!item || item.isOfferItem || item.isOfferFreeItem) return 0;
+        const qty = Number(item.quantity || 0);
+        if (qty <= 0) return 0;
+        const unit = baseChargedUnit(item);
+        const schemeAddQty = Object.values(item.schemeAdds || {}).reduce((sum, q) => sum + (Number(q) || 0), 0);
+        if (schemeAddQty <= 0 && item.schemeUnitPrice == null) return unit * qty;
+
+        const baseQty = item.schemeAdds ? Math.max(0, Number(item.schemeBaseQty) || 0) : qty;
+        const info = schemeInfoOf(item);
+        const schemeUnit =
+            item.schemeUnitPrice != null
+                ? Number(item.schemeUnitPrice)
+                : info?.unitPrice != null
+                  ? Number(info.unitPrice)
+                  : // Offer-created row before evaluate returns: treat as free so bill does not jump up.
+                    baseQty <= 0
+                    ? 0
+                    : unit;
+        const paidQty = Math.min(qty, baseQty);
+        const giftQty = Math.min(Math.max(0, qty - paidQty), schemeAddQty || Math.max(0, qty - paidQty));
+        const leftoverQty = Math.max(0, qty - paidQty - giftQty);
+        return paidQty * unit + giftQty * (Number.isFinite(schemeUnit) ? schemeUnit : 0) + leftoverQty * unit;
+    };
+    const chargedUnit = (item) => {
+        const qty = Number(item?.quantity || 0);
+        if (qty <= 0) return 0;
+        return chargedLineTotal(item) / qty;
+    };
 
     const saleTotal = cartRows.reduce((acc, item) => acc + chargedLineTotal(item), 0);
 
@@ -3399,7 +3515,7 @@ export default function Dashboard() {
                         <div className="grid min-h-0 grid-cols-12 gap-3 overflow-hidden" style={{ flex: "0 0 clamp(128px, 22%, 190px)" }}>
                             <div className="col-span-9 2xl:col-span-10 h-full">
                                 <div className="grid grid-cols-1 xl:grid-cols-12 gap-3 h-full">
-                                    <div className="col-span-3 h-full">
+                                    <div className="col-span-12 h-full">
                                         <Paper
                                             elevation={0}
                                             sx={{
@@ -3461,6 +3577,7 @@ export default function Dashboard() {
                                             </div>
                                         </Paper>
                                     </div>
+                                    {/* Recommendations panel — not needed for now
                                     <div className="col-span-9">
                                         <Paper
                                             elevation={0}
@@ -3490,6 +3607,7 @@ export default function Dashboard() {
                                             </div>
                                         </Paper>
                                     </div>
+                                    */}
                                 </div>
                             </div>
                             <div className="col-span-3 2xl:col-span-2">
@@ -3601,14 +3719,17 @@ export default function Dashboard() {
                             onClose={togglePaymentModal}
                             customerName={customerName}
                             customerPhone={phone}
-                            invoiceTotal={totalPay}
+                            invoiceTotal={
+                                schemePreview?.payable != null ? Number(schemePreview.payable) : totalPay
+                            }
                             discount={discountTotal}
                             loyaltyRedeemPoints={redeemPoints}
                             loyaltyRedeemDiscount={redeemDiscount}
-                            netPayable={netPayable}
+                            netPayable={netOnScreen}
                             cartRows={cartRows}
                             storeId={POS_STORE_ID}
                             onSyncSchemeItems={handleSyncSchemeItems}
+                            onApplySchemePrices={handleApplySchemePrices}
                             appliedSchemes={appliedSchemes}
                             onAppliedSchemesChange={setAppliedSchemes}
                             onEnsureWheelItem={handleEnsureWheelItem}
