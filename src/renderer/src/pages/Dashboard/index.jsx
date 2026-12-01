@@ -57,6 +57,8 @@ import MenuDrawer from "../../components/Dashboard/MenuDrawer";
 import { useCashierLogs } from "../../../../kit/hooks/data/cashierLog";
 import { useAutoSyncContext } from "../../../../kit/hooks/AutoSyncProvider";
 import { getLoggedInCashier } from "../../../../kit/utils/cashierBills";
+import { getElectronApi } from "../../../../kit/utils/electronApi";
+import { buildSlipFromDayBill } from "../../../../kit/utils/settlementSlip";
 import BillFormModal from "../../components/collectPayment/BillFormModal";
 import DayBillPrintModal from "../../components/collectPayment/DayBillPrintModal";
 import SettlementSlipModal from "../../components/collectPayment/SettlementSlipModal";
@@ -209,6 +211,7 @@ export default function Dashboard() {
     const [dayBillToPrint, setDayBillToPrint] = useState(null);
     const [isDayBillPrintModalOpen, setIsDayBillPrintModalOpen] = useState(false);
     const [settlementSlip, setSettlementSlip] = useState(null);
+    const [isDuplicateSettlementLoading, setIsDuplicateSettlementLoading] = useState(false);
     const endDayPendingRef = useRef(false);
     const [showRemarkDialog, setShowRemarkDialog] = useState(false);
     const [remark, setRemark] = useState("");
@@ -2465,6 +2468,29 @@ export default function Dashboard() {
         finishEndDay();
     };
 
+    const handleDuplicateSettlement = async () => {
+        const cashierId = loggedInCashier?.id;
+        if (!cashierId) {
+            toast.error("Cashier not found.");
+            return;
+        }
+        setIsDuplicateSettlementLoading(true);
+        try {
+            const dayBills = await getElectronApi().getDayBills(String(cashierId));
+            const today = getTodayDate();
+            const todayBill = dayBills.find((bill) => bill.date === today && bill.end);
+            if (!todayBill) {
+                toast.error("Today's end-day record was not found on this computer.");
+                return;
+            }
+            setSettlementSlip({ ...buildSlipFromDayBill(todayBill, userData), duplicate: true });
+        } catch (error) {
+            toast.error(error?.message || "Unable to load the settlement summary.");
+        } finally {
+            setIsDuplicateSettlementLoading(false);
+        }
+    };
+
     const handleStartDayComplete = (dayBill) => {
         setDayBillToPrint(dayBill);
         setIsDayBillPrintModalOpen(true);
@@ -2886,6 +2912,8 @@ export default function Dashboard() {
                     onDayStarted={() => refreshDayAccess({ silent: true })}
                     onStartDayComplete={handleStartDayComplete}
                     onLogout={handleLogout}
+                    onDuplicateSettlement={handleDuplicateSettlement}
+                    isDuplicateLoading={isDuplicateSettlementLoading}
                     showStartDayModal={showStartDayModal}
                     onCloseStartDayModal={() => setShowStartDayModal(false)}
                     onRefresh={refreshCashierLogs}

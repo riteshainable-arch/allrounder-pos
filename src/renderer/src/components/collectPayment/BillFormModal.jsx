@@ -980,7 +980,7 @@ const BillFormModal = ({
                                 onClick={handlePrintSummary}
                                 disabled={isSaving}
                             >
-                                Reprint settlement
+                                Duplicate
                             </KitButton>
                         )}
                     </div>

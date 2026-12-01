@@ -14,6 +14,8 @@ export default function StartDayScreen({
     onDayStarted,
     onStartDayComplete,
     onLogout,
+    onDuplicateSettlement,
+    isDuplicateLoading = false,
     showStartDayModal,
     onCloseStartDayModal,
     onRefresh,
@@ -33,6 +35,19 @@ export default function StartDayScreen({
                             Today&apos;s cash session is already closed ({format(new Date(), "do MMMM yyyy")}).
                             You cannot take new orders until the next working day.
                         </Typography>
+                        {onDuplicateSettlement && (
+                            <KitButton
+                                variant="contained"
+                                color="warning"
+                                size="large"
+                                className="w-full max-w-xs mx-auto mb-3"
+                                startIcon={<KitIcon icon="tabler:printer" />}
+                                onClick={onDuplicateSettlement}
+                                disabled={isDuplicateLoading}
+                            >
+                                {isDuplicateLoading ? "Loading..." : "Duplicate"}
+                            </KitButton>
+                        )}
                     </>
                 ) : (
                     <div className="flex flex-col gap-3 items-center">
