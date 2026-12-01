@@ -113,12 +113,14 @@ const isLooseQty = (value) => {
     return qty > 0 && Math.abs(qty - Math.round(qty)) > 0.0001;
 };
 
-const saleUnit = (row) => {
+const isLooseCartRow = (row) => {
+    if (row?.loose === true) return true;
     const named = String(row?.unitOfMeasure || "").trim();
-    if (/^(kg|kgs|kilogram|kilograms)$/i.test(named)) return "kg";
-    if (row?.loose || /^loose\b/i.test(String(row?.productName || row?.itemName || ""))) return "kg";
-    return "";
+    if (/^(kg|kgs|kilogram|kilograms)$/i.test(named)) return true;
+    return /^loose\b/i.test(String(row?.productName || row?.itemName || ""));
 };
+
+const saleUnit = (row) => (isLooseCartRow(row) ? "kg" : "");
 
 const blurOnEscape = (event, inputRef) => {
     if (event.key !== "Escape") return false;
@@ -989,7 +991,10 @@ export default function Dashboard() {
         if (!requireDayStarted()) return;
 
         const extraQty = roundQty(addQty) > 0 ? roundQty(addQty) : 1;
-        let product = productArg.loose || isLooseQty(extraQty) ? { ...productArg, loose: true } : productArg;
+        let product =
+            productArg.loose || isLooseQty(extraQty) || isLooseCartRow(productArg)
+                ? { ...productArg, loose: true }
+                : productArg;
 
         if (cartRows.some((row) => row.isWheelItem && sameWheelProduct(row, product))) {
             toast.error("Wheel item quantity must stay 1. It cannot be changed.");
@@ -1253,7 +1258,8 @@ export default function Dashboard() {
 
             const freeRow = prev.find((x) => x.offerForId === row.id);
             const oldTotal = row.quantity + (freeRow?.quantity || 0);
-            const loose = Boolean(row.loose);
+            // Match UI/saleUnit: name "LOOSE …" / kg UOM counts even if product.loose flag is missing.
+            const loose = isLooseCartRow(row);
             const minQty = loose ? 0.001 : 1;
             const nextQty = (value) => {
                 const rounded = roundQty(value);
@@ -1927,6 +1933,8 @@ export default function Dashboard() {
                         }
                     }}
                     size="small"
+                    // Loose/kg can be 1.25; pcs stay whole. (SRN uses the same step rule.)
+                    step={isLooseCartRow(params.row) ? 0.001 : 1}
                     disabled={
                         params.row.isOfferItem ||
                         params.row.isWheelItem ||
@@ -1968,12 +1976,14 @@ export default function Dashboard() {
                         }
                     }}
                     onValueChange={(value, action) => {
-                        if (action === "decrement" && Number(params.row.quantity) <= 1) {
+                        const isLoose = isLooseCartRow(params.row);
+                        const minQty = isLoose ? 0.001 : 1;
+                        if (action === "decrement" && Number(params.row.quantity) <= minQty) {
                             setSelectedRow(params.row);
                             toggleDeleteDialog();
                             return;
                         }
-                        handleQuantityChange(params.row.id, Number(value) || (params.row.loose ? 0.001 : 1), action);
+                        handleQuantityChange(params.row.id, Number(value) || minQty, action);
                     }}
                 />
             ),
