@@ -31,19 +31,6 @@ const emptyDenominationRows = () =>
         count: "",
     }));
 
-const normalizeDenominationRows = (rows = []) => {
-    const byValue = new Map(
-        (Array.isArray(rows) ? rows : []).map((row) => [
-            Number(row.denomination),
-            row.count === "" || row.count == null ? "" : String(row.count),
-        ])
-    );
-    return denominations.map((value) => ({
-        denomination: value,
-        count: byValue.has(value) ? byValue.get(value) : "",
-    }));
-};
-
 const BillFormModal = ({
     isOpen,
     onClose,
@@ -78,7 +65,6 @@ const BillFormModal = ({
     const [givenTo, setGivenTo] = useState("");
     const [cash, setCash] = useState(emptyDenominationRows);
     const [submittedCash, setSubmittedCash] = useState(emptyDenominationRows);
-    const counterFixedRef = useRef(false);
     const [voucherSlipOpen, setVoucherSlipOpen] = useState(false);
     const [isSaving, setIsSaving] = useState(false);
     const [confirmEndOpen, setConfirmEndOpen] = useState(false);
@@ -94,9 +80,10 @@ const BillFormModal = ({
     useEffect(() => {
         if (!isEndDayForm) {
             setBillsSync("pending");
-            counterFixedRef.current = false;
             return;
         }
+        // Counter Summary stays blank — cashier enters denominations; total must be ₹3,000.
+        setCash(emptyDenominationRows());
         let active = true;
         const upload = async () => {
             if (!navigator.onLine) return "offline";
@@ -113,35 +100,6 @@ const BillFormModal = ({
             active = false;
         };
     }, [isEndDayForm]);
-
-    // End Day Counter Summary = Start Day opening float (₹3,000). Locked in the app; cashier only fills Submitted.
-    useEffect(() => {
-        if (!isEndDayForm || counterFixedRef.current) return;
-        let active = true;
-        const loadOpeningCounter = async () => {
-            try {
-                const cashier = getLoggedInCashier(userData);
-                if (!cashier.id) return;
-                const dayBills = await getElectronApi().getDayBills(String(cashier.id));
-                const todayBill = (dayBills || []).find((bill) => bill.date === today);
-                const startRows = normalizeDenominationRows(todayBill?.start?.denominations || []);
-                const startTotal = startRows.reduce(
-                    (sum, item) => sum + item.denomination * Number(item.count || 0),
-                    0
-                );
-                if (!active) return;
-                // Prefer the exact Start Day note breakup; otherwise keep empty counts but still treat float as ₹3,000.
-                setCash(startTotal === FIXED_COUNTER_CASH ? startRows : startRows);
-                counterFixedRef.current = true;
-            } catch (error) {
-                console.error("Unable to load opening counter for end day:", error);
-            }
-        };
-        loadOpeningCounter();
-        return () => {
-            active = false;
-        };
-    }, [isEndDayForm, today, userData]);
 
     const { dayEndList, isDayEndListLoading, isValidatingDayEndList, dayEndListError } = useGetAllDayEnd(
         dayEndParams({ date: today, cashierId: getLoggedInCashier(userData).id }),
@@ -357,6 +315,12 @@ const BillFormModal = ({
             toast.error("Advance amount is still loading. Please wait a moment.");
             return;
         }
+        if (totalCash !== FIXED_COUNTER_CASH) {
+            toast.error(
+                `Counter Summary total must be exactly ${priceFormat(FIXED_COUNTER_CASH)} (same as Start Day).`
+            );
+            return;
+        }
         if (!submittedCash.some((item) => Number(item.count) > 0)) {
             toast.error("Please enter at least one submitted cash denomination count");
             return;
@@ -390,14 +354,12 @@ const BillFormModal = ({
             return;
         }
 
-        // Counter float stays ₹3,000 in the drawer (same as Start Day). Cashier only submits the rest.
-        const counterDenominations = cash;
-        const counterTotal =
-            totalCash === FIXED_COUNTER_CASH ? totalCash : FIXED_COUNTER_CASH;
-        const counterNotes =
-            totalCash === FIXED_COUNTER_CASH
-                ? totalNotes
-                : counterDenominations.reduce((sum, item) => sum + Number(item.count || 0), 0);
+        if (totalCash !== FIXED_COUNTER_CASH) {
+            toast.error(
+                `Counter Summary total must be exactly ${priceFormat(FIXED_COUNTER_CASH)} (same as Start Day).`
+            );
+            return;
+        }
 
         const payload = {
             userId: String(cashier.id),
@@ -409,9 +371,9 @@ const BillFormModal = ({
             end: {
                 date: new Date().toISOString(),
                 counterSummary: {
-                    denominations: counterDenominations,
-                    totalCash: counterTotal,
-                    totalNotes: counterNotes,
+                    denominations: structuredClone(cash),
+                    totalCash,
+                    totalNotes,
                 },
                 submittedSummary: {
                     denominations: submittedCash,
@@ -692,7 +654,7 @@ const BillFormModal = ({
                             className="w-auto"
                             size="small"
                             onClick={handleStartDay}
-                            disabled={isSaving}
+                            disabled={isSaving || totalCash !== FIXED_COUNTER_CASH}
                         >
                             {isSaving ? "Saving..." : "Start Day"}
                         </KitButton>
@@ -722,10 +684,11 @@ const BillFormModal = ({
                                 <div className="grid grid-cols-1 gap-2 lg:grid-cols-2">
                                     <section className="overflow-hidden rounded-xl border-2 border-sky-300">
                                         <h2 className="bg-sky-200 px-3 py-0.5 text-center text-sm font-extrabold uppercase text-slate-900">
-                                            Counter Summary (Fixed {priceFormat(FIXED_COUNTER_CASH)})
+                                            Counter Summary (must total {priceFormat(FIXED_COUNTER_CASH)})
                                         </h2>
                                         <div className="bg-sky-50 px-2 py-0.5 text-[11px] text-slate-600">
-                                            Same opening float as Start Day — locked in the app. Enter only Submitted cash.
+                                            Enter denomination counts so Counter totals exactly{" "}
+                                            {priceFormat(FIXED_COUNTER_CASH)}.
                                         </div>
 
                                         <div className="p-1">
@@ -741,7 +704,7 @@ const BillFormModal = ({
                                                 </thead>
 
                                                 <tbody>
-                                                    {cash.map((item) => (
+                                                    {cash.map((item, index) => (
                                                         <tr key={item.denomination} className="bg-sky-50/70">
                                                             <td className="border border-slate-300 px-2 py-0 font-semibold">
                                                                 {priceFormat(item.denomination)}
@@ -749,12 +712,21 @@ const BillFormModal = ({
 
                                                             <td className="border border-slate-300 px-1 py-0">
                                                                 <KitTextField
+                                                                    inputRef={index === 0 ? firstInputRef : undefined}
                                                                     type="number"
                                                                     size="small"
                                                                     height="24px !important"
                                                                     value={item.count}
-                                                                    disabled
-                                                                    readOnly
+                                                                    onChange={(e) =>
+                                                                        handleCountChange(index, e.target.value)
+                                                                    }
+                                                                    inputProps={{ "data-day-nav": "end" }}
+                                                                    onKeyDown={(e) => {
+                                                                        if (e.key === "-" || e.key === "Minus") {
+                                                                            e.preventDefault();
+                                                                        }
+                                                                        handleDenominationEnter(e, "end");
+                                                                    }}
                                                                 />
                                                             </td>
 
@@ -773,12 +745,14 @@ const BillFormModal = ({
                                                         <td className="border border-slate-400 px-2 py-0.5 text-center">
                                                             {totalNotes}
                                                         </td>
-                                                        <td className="border border-slate-400 px-2 py-0.5 text-right">
-                                                            {priceFormat(
+                                                        <td
+                                                            className={`border border-slate-400 px-2 py-0.5 text-right ${
                                                                 totalCash === FIXED_COUNTER_CASH
-                                                                    ? totalCash
-                                                                    : FIXED_COUNTER_CASH
-                                                            )}
+                                                                    ? "text-green-800"
+                                                                    : "text-red-700"
+                                                            }`}
+                                                        >
+                                                            {priceFormat(totalCash)}
                                                         </td>
                                                     </tr>
                                                 </tfoot>
@@ -812,7 +786,6 @@ const BillFormModal = ({
 
                                                             <td className="border border-slate-300 px-1 py-0">
                                                                 <KitTextField
-                                                                    inputRef={index === 0 ? firstInputRef : undefined}
                                                                     type="number"
                                                                     size="small"
                                                                     height="24px !important"
@@ -976,7 +949,11 @@ const BillFormModal = ({
                             className="w-auto"
                             size="small"
                             onClick={requestEndDay}
-                            disabled={isSaving}
+                            disabled={
+                                isSaving ||
+                                totalCash !== FIXED_COUNTER_CASH ||
+                                !submittedCash.some((item) => Number(item.count) > 0)
+                            }
                         >
                             {isSaving ? "Saving..." : "End Day"}
                         </KitButton>
@@ -1015,7 +992,7 @@ const BillFormModal = ({
                 onClose={() => setConfirmEndOpen(false)}
                 onDelete={confirmEndDay}
                 title="End Day"
-                subTitle={`Counter float ${priceFormat(FIXED_COUNTER_CASH)} (fixed), submitted cash ${priceFormat(submittedTotalCash)}. Do you want to submit and end the day?`}
+                subTitle={`Counter ${priceFormat(totalCash)}, submitted cash ${priceFormat(submittedTotalCash)}. Do you want to submit and end the day?`}
                 cancelButtonText="No"
             />
 

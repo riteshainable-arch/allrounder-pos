@@ -45,6 +45,19 @@ export const buildSelectionItems = (selectedQty = {}) =>
 export const getItemMaxReturnable = (item = {}) =>
     Number(item.maxReturnableQty ?? item.qty ?? 0);
 
+const hasLooseFraction = (value) => {
+    const qty = Number(value);
+    return Number.isFinite(qty) && qty > 0 && Math.abs(qty - Math.round(qty)) > 0.0001;
+};
+
+/** Loose/weight lines (e.g. sugar 1.25 kg) — pcs items must stay whole numbers. */
+export const isLooseReturnItem = (item = {}) => {
+    if (item.loose === true) return true;
+    if (/^loose\b/i.test(String(item.itemName || item.item_name || ""))) return true;
+    if (/^(kg|kgs|kilogram|kilograms)$/i.test(String(item.unitOfMeasure || ""))) return true;
+    return hasLooseFraction(item.qty) || hasLooseFraction(item.maxReturnableQty);
+};
+
 export const getBundleRowIds = (bundle = {}) => bundle.rowIds || [];
 
 export const getBundleItems = (bundle = {}, items = []) =>

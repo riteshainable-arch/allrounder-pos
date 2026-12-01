@@ -43,6 +43,7 @@ import {
     getItemMaxReturnable,
     getPreviewErrorForBundle,
     invalidateSettlementCaches,
+    isLooseReturnItem,
     parseOriginalInvoiceResponse,
     parsePreviewResponse,
 } from "../../../../kit/utils/saleReturn";
@@ -238,9 +239,13 @@ export default function SaleReturnModal({ open, onClose, onSuccess }) {
         }
 
         const next = Math.max(0, Math.min(max, Number(qty) || 0));
+        // Pcs stay whole (1, 2…); only loose/weight lines keep 3-decimal points.
+        const normalized = isLooseReturnItem(item)
+            ? Math.round(next * 1000) / 1000
+            : Math.round(next);
         setSelectedQty((prev) => ({
             ...prev,
-            [item.id]: Math.round(next * 1000) / 1000,
+            [item.id]: Math.max(0, Math.min(max, normalized)),
         }));
     };
 
@@ -521,12 +526,7 @@ export default function SaleReturnModal({ open, onClose, onSuccess }) {
                                                                 value={selectedQty[item.id] || 0}
                                                                 min={0}
                                                                 max={max}
-                                                                step={
-                                                                    Math.abs(Number(item.qty) - Math.round(Number(item.qty))) > 0.0001 ||
-                                                                    Math.abs(max - Math.round(max)) > 0.0001
-                                                                        ? 0.001
-                                                                        : 1
-                                                                }
+                                                                step={isLooseReturnItem(item) ? 0.001 : 1}
                                                                 disabled={disabled}
                                                                 onValueChange={(qty) =>
                                                                     handleItemQtyChange(item, qty, row)

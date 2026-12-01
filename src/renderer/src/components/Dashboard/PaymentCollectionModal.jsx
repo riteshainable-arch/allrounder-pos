@@ -130,6 +130,7 @@ export default function PaymentCollectionModal({
     onAppliedSchemesChange,
     onEnsureWheelItem,
     onClearWheel,
+    onWheelPicked,
     wheelSelection = null,
 }) {
     const cashRef = useRef(null);
@@ -499,27 +500,22 @@ export default function PaymentCollectionModal({
 
     // Cashier picked the coupon the customer won with a wheel ticket: add the prize item when it is
     // missing, then apply the coupon together with the ticket number.
+    // Re-select replaces any previous wheel on this bill (old prize + coupon removed first).
     const handleWheelSelect = async ({ coupon, ticketNo }) => {
         setShowWheelTicket(false);
         const ticket = String(ticketNo || "").trim();
         const prize = coupon?.items?.[0] || (coupon?.itemCodes?.[0] ? { itemCode: coupon.itemCodes[0], itemCodes: coupon.itemCodes } : null);
-        const prizeCodes = new Set(
-            [prize?.itemCode, ...(coupon?.itemCodes || [])].map((code) => String(code || "").trim().toLowerCase()).filter(Boolean)
-        );
-        const alreadyApplied = cartRows.some((row) => {
-            if (!row.isWheelItem) return false;
-            if (ticket && String(row.wheelTicketNo || "").trim() === ticket) return true;
-            const rowCode = String(row.itemCode ?? row.productCode ?? "").trim().toLowerCase();
-            return Boolean(rowCode && prizeCodes.has(rowCode));
-        });
-        if (alreadyApplied) {
-            toast.error("Ye wheel ticket pehle se apply hai.");
-            return;
-        }
-        let rows = cartRows;
+        setCouponValidation(null);
+        setCouponInputValue("");
+        setCouponMessage("");
+        setCouponMessageIsError(false);
+        let rows = cartRows.filter((row) => !row.isWheelItem);
         if (prize && onEnsureWheelItem) {
             rows = (await onEnsureWheelItem(prize, ticket, coupon)) || rows;
+        } else {
+            onClearWheel?.();
         }
+        onWheelPicked?.({ coupon, ticketNo: ticket });
         await handleApplyCoupon(coupon.code, { wheelTicketNo: ticketNo, items: buildCouponItems(rows) });
     };
 

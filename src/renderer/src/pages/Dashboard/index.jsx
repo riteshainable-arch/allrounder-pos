@@ -595,16 +595,11 @@ export default function Dashboard() {
 
         let nextRows = cartRows;
         setCartRows((prev) => {
-            const existing = prev.find((row) => matches(row) || (product && sameWheelProduct(row, product)));
-            if (existing) {
-                nextRows = prev.map((row) =>
-                    row.id === existing.id ? claimWheelRow(row, ticketNo, resolvePrice(row)) : row
-                );
-                return nextRows;
-            }
+            // Re-picking wheel replaces any previous wheel prize on the bill.
+            const base = prev.filter((row) => !row.isWheelItem);
             if (!product) {
-                nextRows = prev;
-                return prev;
+                nextRows = base;
+                return base;
             }
             const unitPrice = resolvePrice(product);
             const wheelProduct = claimWheelRow(
@@ -612,7 +607,7 @@ export default function Dashboard() {
                 ticketNo,
                 unitPrice
             );
-            nextRows = updateNormalRow(prev, wheelProduct, 1).map((row) =>
+            nextRows = updateNormalRow(base, wheelProduct, 1).map((row) =>
                 String(row.id) === String(wheelProduct.id) && !row.isOfferItem
                     ? claimWheelRow(row, ticketNo, unitPrice)
                     : row
@@ -627,20 +622,15 @@ export default function Dashboard() {
 
     // Cashier picked the wheel coupon (customer number + ticket verified): put the prize item on the bill at
     // wheel price and remember the ticket + coupon. Collect Payment still validates for redemption.
+    // Re-open / re-select replaces the previous wheel (old prize removed, new one applied).
     const handleWheelPick = async ({ coupon, ticketNo }) => {
         setShowWheelTicket(false);
         const ticket = String(ticketNo || "").trim();
         const prize = coupon?.items?.[0] || (coupon?.itemCodes?.[0] ? { itemCode: coupon.itemCodes[0], itemCodes: coupon.itemCodes } : null);
-        const alreadyApplied = cartRows.some(
-            (row) =>
-                row.isWheelItem &&
-                (String(row.wheelTicketNo || "").trim() === ticket || (prize && sameWheelProduct(row, prize)))
-        );
-        if (alreadyApplied) {
-            toast.error("Ye wheel ticket pehle se apply hai.");
-            return;
-        }
         if (prize) await handleEnsureWheelItem(prize, ticket, coupon);
+        else {
+            setCartRows((prev) => prev.filter((row) => !row.isWheelItem));
+        }
         setWheelSelection({
             ticketNo,
             couponCode: coupon.code,
@@ -1002,7 +992,7 @@ export default function Dashboard() {
         let product = productArg.loose || isLooseQty(extraQty) ? { ...productArg, loose: true } : productArg;
 
         if (cartRows.some((row) => row.isWheelItem && sameWheelProduct(row, product))) {
-            toast.error("Wheel item ki quantity 1 hi rahegi. Ise badal nahi sakte.");
+            toast.error("Wheel item quantity must stay 1. It cannot be changed.");
             return;
         }
 
@@ -3734,6 +3724,14 @@ export default function Dashboard() {
                             onAppliedSchemesChange={setAppliedSchemes}
                             onEnsureWheelItem={handleEnsureWheelItem}
                             onClearWheel={handleClearWheel}
+                            onWheelPicked={({ coupon, ticketNo }) =>
+                                setWheelSelection({
+                                    ticketNo: String(ticketNo || "").trim(),
+                                    couponCode: coupon?.code,
+                                    couponName: coupon?.name,
+                                    phone: String(phone || "").trim(),
+                                })
+                            }
                             wheelSelection={wheelSelection}
                             onGenerateInvoice={handleGenerateBill}
                             isSaving={isSavingBillLoading}

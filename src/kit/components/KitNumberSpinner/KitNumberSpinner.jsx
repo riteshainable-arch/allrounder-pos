@@ -38,15 +38,18 @@ const NumberSpinner = React.forwardRef(({
         if (Number.isFinite(max)) {
             safeValue = Math.min(max, safeValue);
         }
-        if (safeStep > 1) {
-            safeValue = Math.round(safeValue / safeStep) * safeStep;
-            if (Number.isFinite(max)) {
-                safeValue = Math.min(max, safeValue);
-            }
-        }
+        // Snap to the step grid. step=1 → whole pcs only; step=0.001 → loose kg decimals.
+        // (Previously only step > 1 snapped, so pcs items could keep typed values like 0.5.)
+        safeValue = Math.round(safeValue / safeStep) * safeStep;
         if (safeStep < 1) {
             safeValue = Math.round(safeValue * 1000) / 1000;
+        } else {
+            safeValue = Math.round(safeValue);
         }
+        if (Number.isFinite(max)) {
+            safeValue = Math.min(max, safeValue);
+        }
+        safeValue = Math.max(min, safeValue);
         return safeValue;
     };
 
