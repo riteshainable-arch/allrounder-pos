@@ -1847,8 +1847,16 @@ export default function Dashboard() {
                 <div className="flex items-center gap-2">
                     <EllipsisText
                         className="text-[15px]! font-semibold! text-app-text!"
-                        text={`${params.row.productName || "-"}${saleUnit(params.row) ? ` ${saleUnit(params.row)}` : ""}`}
+                        text={params.row.productName || "-"}
                     />
+                    {saleUnit(params.row) ? (
+                        <Chip
+                            label={`Type: ${saleUnit(params.row)}`}
+                            size="small"
+                            variant="outlined"
+                            className="shrink-0! border-third-300! bg-third-50! text-[10px]! font-medium! uppercase! tracking-wide! text-third-600!"
+                        />
+                    ) : null}
                     {params.row.comboStatus === 'WITH_COMBO' && (
                         <Chip
                             label="Combo"
