@@ -8,9 +8,6 @@ import { InputAdornment } from '@mui/material'
 
 const TextFieldStyled = styled(TextField, {
     shouldForwardProp: (prop) =>
-        prop !== 'InputLabelProps' &&
-        prop !== 'InputProps' &&
-        prop !== 'inputProps' &&
         prop !== 'startIcon' &&
         prop !== 'endIcon' &&
         prop !== 'placeholderFontSize' &&
@@ -306,7 +303,17 @@ const TextFieldStyled = styled(TextField, {
 }))
 
 const KitTextField = forwardRef((props, ref) => {
-    const { size = 'small', InputLabelProps, startIcon, endIcon, InputProps, placeholderFontSize = 16, height, ...rest } = props
+    const {
+        size = 'small',
+        InputLabelProps,
+        startIcon,
+        endIcon,
+        InputProps,
+        inputProps,
+        placeholderFontSize = 16,
+        height,
+        ...rest
+    } = props
 
     return (
         <TextFieldStyled
@@ -315,6 +322,7 @@ const KitTextField = forwardRef((props, ref) => {
             {...rest}
             variant='filled'
             InputLabelProps={{ ...InputLabelProps }}
+            inputProps={inputProps}
             InputProps={{
                 ...InputProps,
                 startAdornment: startIcon && <InputAdornment position='start'>{startIcon}</InputAdornment>,

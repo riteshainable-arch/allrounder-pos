@@ -43,6 +43,8 @@ const BillFormModal = ({
 }) => {
     const userData = useUser();
     const firstInputRef = useRef(null);
+    const startDenomRefs = useRef([]);
+    const endDenomRefs = useRef([]);
     const startDayButtonRef = useRef(null);
     const endDayButtonRef = useRef(null);
     const endDayTotalsAppliedRef = useRef(false);
@@ -284,25 +286,38 @@ const BillFormModal = ({
         }
     };
 
-    // Enter in a denomination box jumps to the next box (2000 -> 500 -> 200 ...);
-    // Enter in the last box submits the form (End Day asks for confirmation first).
-    const handleDenominationEnter = (e, group) => {
-        if (e.key !== "Enter") return;
+    // Enter / ArrowDown → next denomination count; ArrowUp → previous.
+    // Enter on the last box submits (End Day asks for confirmation first).
+    const focusDenomInput = (node) => {
+        const input = node?.tagName === "INPUT" ? node : node?.querySelector?.("input") || node;
+        if (!input) return;
+        input.focus();
+        if (typeof input.select === "function") input.select();
+    };
+
+    const handleDenominationNav = (e, group, index) => {
+        const goNext = e.key === "Enter" || e.key === "ArrowDown" || e.key === "Down";
+        const goPrev = e.key === "ArrowUp" || e.key === "Up";
+        if (!goNext && !goPrev) return;
         e.preventDefault();
         e.stopPropagation();
 
-        const inputs = Array.from(document.querySelectorAll(`input[data-day-nav="${group}"]`));
-        const current = inputs.indexOf(e.target);
-        if (current === -1) return;
-        const next = inputs[current + 1];
-        if (next) {
-            next.focus();
-            next.select?.();
+        const refs = group === "start" ? startDenomRefs.current : endDenomRefs.current;
+        if (goPrev) {
+            focusDenomInput(refs[index - 1]);
             return;
         }
 
-        if (group === "start") startDayButtonRef.current?.click();
-        else endDayButtonRef.current?.click();
+        const next = refs[index + 1];
+        if (next) {
+            focusDenomInput(next);
+            return;
+        }
+
+        if (e.key === "Enter") {
+            if (group === "start") startDayButtonRef.current?.click();
+            else endDayButtonRef.current?.click();
+        }
     };
 
     const requestEndDay = () => {
@@ -471,7 +486,7 @@ const BillFormModal = ({
     useEffect(() => {
         if (isOpen) {
             setTimeout(() => {
-                firstInputRef.current?.focus();
+                focusDenomInput(firstInputRef.current);
             }, 100);
         }
     }, [isOpen]);
@@ -541,7 +556,10 @@ const BillFormModal = ({
                                         <td className="border p-2">{priceFormat(item.denomination)} </td>
                                         <td className="border p-1">
                                             <KitTextField
-                                                inputRef={index === 0 ? firstInputRef : undefined}
+                                                inputRef={(el) => {
+                                                    startDenomRefs.current[index] = el;
+                                                    if (index === 0) firstInputRef.current = el;
+                                                }}
                                                 type="number"
                                                 size="small"
                                                 value={item.count}
@@ -551,7 +569,7 @@ const BillFormModal = ({
                                                     if (e.key === "-" || e.key === "Minus") {
                                                         e.preventDefault();
                                                     }
-                                                    handleDenominationEnter(e, "start");
+                                                    handleDenominationNav(e, "start", index);
                                                 }}
                                             />
                                         </td>
@@ -712,7 +730,10 @@ const BillFormModal = ({
 
                                                             <td className="border border-slate-300 px-1 py-0">
                                                                 <KitTextField
-                                                                    inputRef={index === 0 ? firstInputRef : undefined}
+                                                                    inputRef={(el) => {
+                                                                        endDenomRefs.current[index] = el;
+                                                                        if (index === 0) firstInputRef.current = el;
+                                                                    }}
                                                                     type="number"
                                                                     size="small"
                                                                     height="24px !important"
@@ -725,7 +746,7 @@ const BillFormModal = ({
                                                                         if (e.key === "-" || e.key === "Minus") {
                                                                             e.preventDefault();
                                                                         }
-                                                                        handleDenominationEnter(e, "end");
+                                                                        handleDenominationNav(e, "end", index);
                                                                     }}
                                                                 />
                                                             </td>
@@ -786,6 +807,9 @@ const BillFormModal = ({
 
                                                             <td className="border border-slate-300 px-1 py-0">
                                                                 <KitTextField
+                                                                    inputRef={(el) => {
+                                                                        endDenomRefs.current[cash.length + index] = el;
+                                                                    }}
                                                                     type="number"
                                                                     size="small"
                                                                     height="24px !important"
@@ -801,7 +825,11 @@ const BillFormModal = ({
                                                                         if (e.key === "-" || e.key === "Minus") {
                                                                             e.preventDefault();
                                                                         }
-                                                                        handleDenominationEnter(e, "end");
+                                                                        handleDenominationNav(
+                                                                            e,
+                                                                            "end",
+                                                                            cash.length + index
+                                                                        );
                                                                     }}
                                                                 />
                                                             </td>

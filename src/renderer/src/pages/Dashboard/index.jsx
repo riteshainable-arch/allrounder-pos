@@ -793,8 +793,9 @@ export default function Dashboard() {
     }, [appliedSchemeIdsKey, cartSignature, phone]);
     const schemePreview = appliedSchemeIdsKey && cartRows.length ? schemePreviewState : null;
     const schemeDiscountOnScreen = Number(schemePreview?.discount || 0);
+    // Scheme price / label only on the free scheme row — paid scanned same item stays a normal line.
     const schemeInfoOf = (row) =>
-        row.isOfferItem
+        row.isOfferItem || !row.schemeAdds
             ? null
             : schemePreview?.byCode?.[String(row.itemCode ?? row.productCode ?? "").trim().toLowerCase()] || null;
 
@@ -864,31 +865,42 @@ export default function Dashboard() {
             for (const schemeItem of autoAddItems) {
                 const code = String(schemeItem.itemCode ?? "").trim().toLowerCase();
                 const barcode = String(schemeItem.barcode ?? "").trim().toLowerCase();
-                const matches = (product) =>
-                    (code && String(product.itemCode ?? product.productCode ?? "").trim().toLowerCase() === code) ||
-                    (barcode && getProductBarcodes(product).includes(barcode));
+                const matches = (product) => {
+                    if (!product || product.isOfferItem || product.isLoyaltyReward || product.isWheelItem) return false;
+                    const rowCode = String(product.itemCode ?? "").trim().toLowerCase();
+                    const rowProductCode = String(product.productCode ?? "").trim().toLowerCase();
+                    if (code && (rowCode === code || rowProductCode === code)) return true;
+                    if (barcode && getProductBarcodes(product).includes(barcode)) return true;
+                    const schemeCodes = (schemeItem.itemCodes || []).map((value) => String(value ?? "").trim().toLowerCase()).filter(Boolean);
+                    if (schemeCodes.some((value) => value === rowCode || value === rowProductCode)) return true;
+                    return false;
+                };
                 const qty = Math.max(1, Number(schemeItem.qty) || 1);
 
-                const existingRow = nextRows.find((row) => !row.isOfferItem && matches(row));
-                if (existingRow) {
-                    const { schemeStale: _stale, ...cleanRow } = existingRow;
-                    const isStale = Boolean(existingRow.schemeStale);
-                    // Scanned by the cashier: the offer needs its own quantity on top of it. A row an offer created
-                    // (or another offer's row) just gets this offer's quantity added.
-                    const currentQty = isStale ? 0 : Number(existingRow.quantity) || 0;
-                    const baseQty = isStale ? 0 : existingRow.schemeAdds ? Number(existingRow.schemeBaseQty) || 0 : currentQty;
+                // Free scheme qty is always its own cart row. Never merge into cashier-scanned paid qty
+                // (2 kg paid + 5 kg free must stay two lines).
+                const existingFreeRow = nextRows.find(
+                    (row) =>
+                        matches(row) &&
+                        (row.schemeStale ||
+                            (row.schemeAdds && Number(row.schemeBaseQty) <= 0) ||
+                            String(row.id).includes(`-scheme-${schemeId}`))
+                );
+                if (existingFreeRow) {
+                    const { schemeStale: _stale, ...cleanRow } = existingFreeRow;
+                    const prevAdds = existingFreeRow.schemeStale ? {} : existingFreeRow.schemeAdds || {};
+                    const nextAdds = { ...prevAdds, [schemeId]: qty };
+                    const totalGift = Object.values(nextAdds).reduce((sum, value) => sum + (Number(value) || 0), 0);
                     nextRows = nextRows.map((row) =>
-                        row === existingRow
+                        row === existingFreeRow
                             ? {
                                   ...cleanRow,
-                                  quantity: currentQty + qty,
-                                  schemeAdds: { ...(isStale ? {} : existingRow.schemeAdds || {}), [schemeId]: qty },
-                                  schemeBaseQty: baseQty,
+                                  quantity: totalGift,
+                                  schemeAdds: nextAdds,
+                                  schemeBaseQty: 0,
                                   originalSalePrice:
                                       cleanRow.originalSalePrice ??
                                       Number(cleanRow.latestSalePrice ?? cleanRow.salePrice ?? cleanRow.price ?? 0),
-                                  // Scheme-added qty is not charged until /evaluate sets the real unit
-                                  // (₹0 for free gifts). Stops Pay Amount jumping on apply.
                                   schemeUnitPrice: cleanRow.schemeUnitPrice ?? 0,
                                   isBillingSchemeItem: true,
                               }
@@ -919,7 +931,7 @@ export default function Dashboard() {
                         (l) => l.isActive !== false && allowedLayerIds.includes(String(l.id))
                     )
                     : null;
-                const baseProduct = layer
+                const layered = layer
                     ? {
                         ...product,
                         price: layer.salePrice,
@@ -932,10 +944,15 @@ export default function Dashboard() {
                     }
                     : product;
 
-                // Offer-created rows start at scheme unit 0 so a free ITEM_PRICE gift does not
-                // inflate Pay Amount before /evaluate returns the real scheme price.
-                nextRows = updateNormalRow(nextRows, baseProduct, qty).map((row) =>
-                    String(row.id) === String(baseProduct.id) && !row.isOfferItem
+                // Distinct id so updateNormalRow never folds free qty into the paid scanned line.
+                const freeProduct = {
+                    ...layered,
+                    id: `${layered.baseProductId ?? layered.id}-scheme-${schemeId}`,
+                    baseProductId: layered.baseProductId ?? layered.id,
+                };
+
+                nextRows = updateNormalRow(nextRows, freeProduct, qty).map((row) =>
+                    String(row.id) === String(freeProduct.id) && !row.isOfferItem
                         ? {
                               ...row,
                               schemeAdds: { [schemeId]: qty },
@@ -1707,7 +1724,8 @@ export default function Dashboard() {
         return Number.isFinite(unit) ? unit : 0;
     };
     // ITEM_PRICE / free scheme qty must not inflate Pay Amount. Paid scanned qty stays at sale price;
-    // scheme-added qty uses evaluated scheme unit (₹0 for 100% free).
+    // scheme-priced qty uses evaluated scheme unit (₹0 for 100% free). Gift is taken from the line qty
+    // (same-item convert), so paid = qty - gift — never charge 0 on the whole merged line.
     const chargedLineTotal = (item) => {
         if (!item || item.isOfferItem || item.isOfferFreeItem) return 0;
         const qty = Number(item.quantity || 0);
@@ -1716,7 +1734,7 @@ export default function Dashboard() {
         const schemeAddQty = Object.values(item.schemeAdds || {}).reduce((sum, q) => sum + (Number(q) || 0), 0);
         if (schemeAddQty <= 0 && item.schemeUnitPrice == null) return unit * qty;
 
-        const baseQty = item.schemeAdds ? Math.max(0, Number(item.schemeBaseQty) || 0) : qty;
+        const originalQty = item.schemeAdds ? Math.max(0, Number(item.schemeBaseQty) || 0) : qty;
         const info = schemeInfoOf(item);
         const schemeUnit =
             item.schemeUnitPrice != null
@@ -1724,13 +1742,12 @@ export default function Dashboard() {
                 : info?.unitPrice != null
                   ? Number(info.unitPrice)
                   : // Offer-created row before evaluate returns: treat as free so bill does not jump up.
-                    baseQty <= 0
+                    originalQty <= 0
                     ? 0
                     : unit;
-        const paidQty = Math.min(qty, baseQty);
-        const giftQty = Math.min(Math.max(0, qty - paidQty), schemeAddQty || Math.max(0, qty - paidQty));
-        const leftoverQty = Math.max(0, qty - paidQty - giftQty);
-        return paidQty * unit + giftQty * (Number.isFinite(schemeUnit) ? schemeUnit : 0) + leftoverQty * unit;
+        const giftQty = Math.min(qty, schemeAddQty || Math.max(0, qty - originalQty));
+        const paidQty = Math.max(0, qty - giftQty);
+        return paidQty * unit + giftQty * (Number.isFinite(schemeUnit) ? schemeUnit : 0);
     };
     const chargedUnit = (item) => {
         const qty = Number(item?.quantity || 0);
@@ -1908,6 +1925,7 @@ export default function Dashboard() {
                     )}
                 </div>
                 {!params.row.isOfferItem &&
+                    params.row.schemeAdds &&
                     (() => {
                         const names = schemeNamesByItemCode.get(
                             String(params.row.itemCode ?? params.row.productCode ?? "").trim().toLowerCase()
@@ -2297,12 +2315,20 @@ export default function Dashboard() {
             let finalPayload = billPayload;
             let uploaded = false;
 
+            // generate-bill returns { bill: { invoiceNo } }. After Busy success invoiceNo is the Busy voucher.
+            const pickServerBill = (uploadResponse) =>
+                uploadResponse?.bill ||
+                uploadResponse?.bills?.[0]?.bill ||
+                uploadResponse?.bills?.[0] ||
+                uploadResponse?.data?.bill ||
+                uploadResponse?.data?.bills?.[0]?.bill ||
+                uploadResponse?.data?.bills?.[0] ||
+                null;
+
             if (isOnline) {
                 try {
                     const uploadResponse = await uploadInvoiceToServer(finalPayload);
-                    const serverBill =
-                        uploadResponse?.bills?.[0] ||
-                        uploadResponse?.data?.bills?.[0];
+                    const serverBill = pickServerBill(uploadResponse);
                     if (serverBill) {
                         finalPayload = mergeServerLoyaltyBill(finalPayload, serverBill);
                         uploaded = true;
@@ -2322,9 +2348,7 @@ export default function Dashboard() {
             if (isOnline && !uploaded) {
                 try {
                     const uploadResponse = await uploadInvoiceToServer(finalPayload);
-                    const serverBill =
-                        uploadResponse?.bills?.[0] ||
-                        uploadResponse?.data?.bills?.[0];
+                    const serverBill = pickServerBill(uploadResponse);
                     if (serverBill) {
                         finalPayload = mergeServerLoyaltyBill(finalPayload, serverBill);
                         await window.api.saveBill(finalPayload);

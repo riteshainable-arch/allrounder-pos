@@ -373,11 +373,35 @@ export const uploadInvoicesToServer = async ({ userData } = {}) => {
 
     for (let i = 0; i < rows.length; i += chunkSize) {
         const batch = rows.slice(i, i + chunkSize);
-        await createOne(INVOICE_UPLOAD_PATH, formatBillsForUpload(batch), undefined, undefined, API_VERSION);
+        const response = await createOne(
+            INVOICE_UPLOAD_PATH,
+            formatBillsForUpload(batch),
+            undefined,
+            undefined,
+            API_VERSION
+        );
+        const payload = response?.data ?? response ?? {};
+        const serverBills = Array.isArray(payload.bills)
+            ? payload.bills
+            : payload.bill
+              ? [payload]
+              : [];
         uploaded += batch.length;
-        for (const bill of batch) {
+        for (let bi = 0; bi < batch.length; bi += 1) {
+            const bill = batch[bi];
+            const outcome = serverBills[bi];
+            const serverBill = outcome?.bill || outcome;
+            const busyInvoiceNo = serverBill?.invoiceNo || serverBill?.billNumber || serverBill?.orderNo;
             try {
-                if (bill.indexNo) {
+                if (busyInvoiceNo && bill.indexNo && window.api?.saveBill) {
+                    await window.api.saveBill({
+                        ...bill,
+                        invoiceNo: busyInvoiceNo,
+                        billNumber: busyInvoiceNo,
+                        orderNo: busyInvoiceNo,
+                        syncStatus: "SYNCED",
+                    });
+                } else if (bill.indexNo) {
                     await window.api.updateBillSyncStatus(bill.indexNo, "SYNCED");
                 }
             } catch (error) {

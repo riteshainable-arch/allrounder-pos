@@ -65,19 +65,21 @@ const baseChargedUnitPrice = (item) => {
 // Evaluate must see original sale prices on scheme lines (not ₹0), otherwise free slabs cannot be priced.
 const chargedUnitPrice = (item) => baseChargedUnitPrice(item);
 
+const schemeGiftQtyOf = (item) =>
+    Object.values(item.schemeAdds || {}).reduce((sum, q) => sum + (Number(q) || 0), 0);
+
 const schemeAwareLineTotal = (item) => {
     if (item.isOfferItem || item.isOfferFreeItem) return 0;
     const qty = Number(item.quantity || 0);
     if (qty <= 0) return 0;
     const unit = baseChargedUnitPrice(item);
-    const schemeAddQty = Object.values(item.schemeAdds || {}).reduce((sum, q) => sum + (Number(q) || 0), 0);
+    const schemeAddQty = schemeGiftQtyOf(item);
     if (schemeAddQty <= 0 && item.schemeUnitPrice == null) return unit * qty;
-    const baseQty = item.schemeAdds ? Math.max(0, Number(item.schemeBaseQty) || 0) : qty;
-    const schemeUnit = item.schemeUnitPrice != null ? Number(item.schemeUnitPrice) : baseQty <= 0 ? 0 : unit;
-    const paidQty = Math.min(qty, baseQty);
-    const giftQty = Math.min(Math.max(0, qty - paidQty), schemeAddQty || Math.max(0, qty - paidQty));
-    const leftoverQty = Math.max(0, qty - paidQty - giftQty);
-    return paidQty * unit + giftQty * (Number.isFinite(schemeUnit) ? schemeUnit : 0) + leftoverQty * unit;
+    const originalQty = item.schemeAdds ? Math.max(0, Number(item.schemeBaseQty) || 0) : qty;
+    const schemeUnit = item.schemeUnitPrice != null ? Number(item.schemeUnitPrice) : originalQty <= 0 ? 0 : unit;
+    const giftQty = Math.min(qty, schemeAddQty || Math.max(0, qty - originalQty));
+    const paidQty = Math.max(0, qty - giftQty);
+    return paidQty * unit + giftQty * (Number.isFinite(schemeUnit) ? schemeUnit : 0);
 };
 
 const buildCouponItems = (cartRows) =>
@@ -90,21 +92,52 @@ const buildCouponItems = (cartRows) =>
         isOfferFreeItem: Boolean(item.isOfferItem || item.isOfferFreeItem),
     }));
 
-export const buildEvaluateCouponItems = (cartRows) =>
-    cartRows.map((item) => ({
-        id: item.id,
-        itemCode: item.itemCode || item.productCode,
-        inventoryPriceLayerId: item.inventoryPriceLayerId,
-        itemName: item.productName || item.itemName,
-        qty: Number(item.quantity || 0),
-        mrp: roundToDecimals(item.latestMRP ?? item.mrp ?? 0),
-        // Send original sale price so backend can apply the scheme unit (₹0 for free).
-        salePrice: chargedUnitPrice(item),
-        originalSalePrice: chargedUnitPrice(item),
-        isOfferFreeItem: Boolean(item.isOfferItem),
-        isBillingSchemeItem: Boolean(item.isBillingSchemeItem || item.schemeAdds),
-        billingSchemeId: item.schemeAdds ? Number(Object.keys(item.schemeAdds)[0]) : item.billingSchemeId,
-    }));
+const itemCodeKey = (item) => String(item?.itemCode || item?.productCode || "").trim().toLowerCase();
+
+// Free scheme rows are separate from cashier-scanned paid rows. Paid same-item lines must not be
+// freed by evaluate just because itemCode matches the scheme reward.
+export const buildEvaluateCouponItems = (cartRows) => {
+    const schemeCodes = new Set(
+        cartRows.filter((row) => schemeGiftQtyOf(row) > 0).map(itemCodeKey).filter(Boolean)
+    );
+    return cartRows.map((item) => {
+        const qty = Number(item.quantity || 0);
+        const unit = chargedUnitPrice(item);
+        const schemeAddQty = schemeGiftQtyOf(item);
+        const code = itemCodeKey(item);
+        const base = {
+            id: item.id,
+            itemCode: item.itemCode || item.productCode,
+            inventoryPriceLayerId: item.inventoryPriceLayerId,
+            itemName: item.productName || item.itemName,
+            qty,
+            mrp: roundToDecimals(item.latestMRP ?? item.mrp ?? 0),
+            // Send original sale price so backend can apply the scheme unit (₹0 for free).
+            salePrice: unit,
+            originalSalePrice: unit,
+            isOfferFreeItem: Boolean(item.isOfferItem),
+        };
+        if (schemeAddQty > 0 || item.isBillingSchemeItem) {
+            return {
+                ...base,
+                isBillingSchemeItem: true,
+                billingSchemeId: item.schemeAdds ? Number(Object.keys(item.schemeAdds)[0]) : item.billingSchemeId,
+            };
+        }
+        if (code && schemeCodes.has(code)) {
+            return {
+                ...base,
+                isBillingSchemeItem: false,
+                // Keep paid scanned same-item qty out of ITEM_PRICE allocation.
+                offerId: "pos-scheme-paid",
+            };
+        }
+        return {
+            ...base,
+            isBillingSchemeItem: false,
+        };
+    });
+};
 
 export default function PaymentCollectionModal({
     open,

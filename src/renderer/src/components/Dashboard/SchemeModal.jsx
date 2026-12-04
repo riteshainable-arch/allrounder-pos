@@ -19,16 +19,38 @@ const chargedUnitPrice = (item) => {
     return roundToDecimals(item.latestSalePrice ?? item.salePrice ?? item.price ?? 0);
 };
 
-const buildCouponItems = (cartRows) =>
-    cartRows.map((item) => ({
-        itemCode: item.itemCode || item.productCode,
-        itemName: item.productName || item.itemName,
-        qty: Number(item.quantity || 0),
-        salePrice: chargedUnitPrice(item),
-        originalSalePrice: chargedUnitPrice(item),
-        isOfferFreeItem: Boolean(item.isOfferItem),
-        isBillingSchemeItem: Boolean(item.isBillingSchemeItem || item.schemeAdds),
-    }));
+const schemeGiftQtyOf = (item) =>
+    Object.values(item.schemeAdds || {}).reduce((sum, q) => sum + (Number(q) || 0), 0);
+
+const itemCodeKey = (item) => String(item?.itemCode || item?.productCode || "").trim().toLowerCase();
+
+// Free scheme rows stay scheme items; paid scanned same-item rows still count toward eligible amount.
+const buildCouponItems = (cartRows) => {
+    const schemeCodes = new Set(
+        cartRows.filter((row) => schemeGiftQtyOf(row) > 0).map(itemCodeKey).filter(Boolean)
+    );
+    return cartRows.map((item) => {
+        const qty = Number(item.quantity || 0);
+        const unit = chargedUnitPrice(item);
+        const schemeAddQty = schemeGiftQtyOf(item);
+        const code = itemCodeKey(item);
+        const base = {
+            itemCode: item.itemCode || item.productCode,
+            itemName: item.productName || item.itemName,
+            qty,
+            salePrice: unit,
+            originalSalePrice: unit,
+            isOfferFreeItem: Boolean(item.isOfferItem),
+        };
+        if (schemeAddQty > 0 || item.isBillingSchemeItem) {
+            return { ...base, isBillingSchemeItem: true };
+        }
+        if (code && schemeCodes.has(code)) {
+            return { ...base, isBillingSchemeItem: false, offerId: "pos-scheme-paid" };
+        }
+        return { ...base, isBillingSchemeItem: false };
+    });
+};
 
 const money = (value) =>
     `₹${Number(value || 0).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -124,28 +146,38 @@ export default function SchemeModal({
     const itemUnit = (item) => (/^loose\b/i.test(String(item?.itemName || item?.itemCode || "")) ? "kg" : "");
     const tickedSchemes = availableSchemeList.filter((scheme) => selectedSchemeIds.includes(Number(scheme.id)));
 
-    // Quantity picked per item: what was edited here, else what is applied on the bill, else 1 unit of the item the
-    // offer would add by default (the one already on the bill, or the first). The cashier raises it with +.
+    // Quantity picked per item: pickEdits first; else (only while still selected / applied on bill) applied qty;
+    // else one eligible slab. Re-tick must not revive a stale over-limit qty — toggle clears pickEdits and resets.
+    const appliedPicksOf = (scheme) => {
+        const applied = appliedSchemes.find((entry) => Number(entry.id) === Number(scheme.id));
+        if (!applied?.autoAddItems?.length) return null;
+        return applied.autoAddItems.reduce((picks, item) => ({ ...picks, [itemKey(item)]: Number(item.qty) || 1 }), {});
+    };
+    const defaultTargetItem = (scheme) => {
+        const items = scheme.items || [];
+        const defaultCode = String(scheme.autoAddItems?.[0]?.itemCode ?? "").trim().toLowerCase();
+        return items.find((item) => itemKey(item) === defaultCode) || items[0] || null;
+    };
     const picksOf = (scheme) => {
         const id = Number(scheme.id);
         if (pickEdits[id]) return pickEdits[id];
-        const applied = appliedSchemes.find((entry) => Number(entry.id) === id);
-        if (applied?.autoAddItems?.length) {
-            return applied.autoAddItems.reduce((picks, item) => ({ ...picks, [itemKey(item)]: Number(item.qty) || 1 }), {});
+        if (selectedSchemeIds.includes(id)) {
+            const applied = appliedPicksOf(scheme);
+            if (applied) return applied;
         }
-        const items = scheme.items || [];
-        const defaultCode = String(scheme.autoAddItems?.[0]?.itemCode ?? "").trim().toLowerCase();
-        const target = items.find((item) => itemKey(item) === defaultCode) || items[0];
+        const target = defaultTargetItem(scheme);
         return target ? { [itemKey(target)]: perSlabQty(target) } : {};
     };
     const qtyOf = (scheme, item) => Number(picksOf(scheme)[itemKey(item)]) || 0;
     const totalQtyOf = (scheme) => (scheme.items || []).reduce((sum, item) => sum + qtyOf(scheme, item), 0);
     // A slab (one min-bill block) is used when any item is taken: 3 of an item that gives 2 per slab = 2 slabs.
-    const slabsUsedBy = (scheme) =>
-        Math.max(
-            1,
-            (scheme.items || []).reduce((max, item) => Math.max(max, Math.ceil(qtyOf(scheme, item) / perSlabQty(item))), 0)
+    const slabsUsedBy = (scheme) => {
+        const used = (scheme.items || []).reduce(
+            (max, item) => Math.max(max, Math.ceil(qtyOf(scheme, item) / perSlabQty(item))),
+            0
         );
+        return Math.max(used, used > 0 ? 1 : 0);
+    };
     const takenBy = (scheme) => (isBillScheme(scheme) ? minBillOf(scheme) : slabsUsedBy(scheme) * minBillOf(scheme));
     const poolStart = (scheme) => (isBillScheme(scheme) ? billSummary?.billAmount : billSummary?.eligibleAmount) ?? 0;
     // What is left for a scheme: the pool without what the other ticked offers take.
@@ -168,8 +200,22 @@ export default function SchemeModal({
         const limit = Number(scheme.customerRemainingQty) + Number(scheme.appliedQty || 0);
         return Math.max(0, Math.min(byAmount, limit - (totalQtyOf(scheme) - qtyOf(scheme, item))));
     };
+    /** One eligible slab (or max that still fits) — used when a scheme is freshly ticked. */
+    const eligibleDefaultPicks = (scheme) => {
+        const target = defaultTargetItem(scheme);
+        if (!target) return {};
+        const slabs = Math.max(0, slabsAvailable(scheme));
+        if (slabs <= 0) return {};
+        const qty = Math.min(perSlabQty(target), slabs * perSlabQty(target));
+        return { [itemKey(target)]: qty };
+    };
     const setPick = (scheme, item, nextQty) => {
-        const next = Math.max(0, Math.min(Math.floor(nextQty), maxQtyFor(scheme, item)));
+        const max = maxQtyFor(scheme, item);
+        const step = itemUnit(item) ? perSlabQty(item) : 1;
+        // Snap to exact slab steps for weighed items (Exact 3 kg, etc.).
+        let next = Math.max(0, Math.min(Math.floor(nextQty), max));
+        if (step > 1 && next > 0) next = Math.floor(next / step) * step;
+        if (next > max) next = Math.floor(max / step) * step;
         // At least one item stays picked: an offer with nothing on the bill would give nothing.
         if (next === 0 && totalQtyOf(scheme) - qtyOf(scheme, item) <= 0) return;
         setPickEdits((prev) => ({
@@ -194,11 +240,106 @@ export default function SchemeModal({
 
     const toggleScheme = (id) => {
         if (selectedSchemeIds.includes(id)) {
+            // Drop stale qty so a later re-tick starts from eligible default, not the old over-limit pick.
+            setPickEdits((prev) => {
+                if (!(id in prev)) return prev;
+                const next = { ...prev };
+                delete next[id];
+                return next;
+            });
             onSelectionChange(selectedSchemeIds.filter((selectedId) => selectedId !== id));
             return;
         }
+        const scheme = availableSchemeList.find((entry) => Number(entry.id) === id);
+        if (scheme && !isBillScheme(scheme)) {
+            setPickEdits((prev) => ({ ...prev, [id]: eligibleDefaultPicks(scheme) }));
+        }
         onSelectionChange([...selectedSchemeIds, id]);
     };
+
+    // Keep every selected offer's qty inside what eligible amount still allows (pick order matters).
+    useEffect(() => {
+        if (!open || !isLoaded || !billSummary) return;
+        setPickEdits((prev) => {
+            const resolvePicks = (scheme, map) => {
+                const id = Number(scheme.id);
+                if (map[id]) return map[id];
+                const applied = appliedPicksOf(scheme);
+                if (applied) return applied;
+                const target = defaultTargetItem(scheme);
+                return target ? { [itemKey(target)]: perSlabQty(target) } : {};
+            };
+            const slabsOfPicks = (scheme, picks) => {
+                const used = (scheme.items || []).reduce((max, item) => {
+                    const qty = Number(picks[itemKey(item)]) || 0;
+                    return Math.max(max, Math.ceil(qty / perSlabQty(item)));
+                }, 0);
+                return used;
+            };
+            const takenOfPicks = (scheme, picks) =>
+                isBillScheme(scheme) ? minBillOf(scheme) : slabsOfPicks(scheme, picks) * minBillOf(scheme);
+
+            let changed = false;
+            const next = { ...prev };
+            // Drop edits for unticked schemes first.
+            for (const key of Object.keys(next)) {
+                if (!selectedSchemeIds.includes(Number(key))) {
+                    delete next[key];
+                    changed = true;
+                }
+            }
+
+            let remaining = Number(billSummary.eligibleAmount) || 0;
+            for (const rawId of selectedSchemeIds) {
+                const id = Number(rawId);
+                const scheme = availableSchemeList.find((entry) => Number(entry.id) === id);
+                if (!scheme) continue;
+                if (isBillScheme(scheme)) {
+                    remaining = Math.max(0, roundToDecimals(remaining)); // bill discounts use bill pool separately
+                    continue;
+                }
+
+                const minBill = minBillOf(scheme);
+                const slabsLeft = minBill > 0 ? Math.max(0, Math.floor((remaining + 0.0001) / minBill)) : 1;
+                const current = resolvePicks(scheme, next);
+                const clamped = {};
+                for (const item of scheme.items || []) {
+                    const key = itemKey(item);
+                    const qty = Number(current[key]) || 0;
+                    if (qty <= 0) continue;
+                    const step = itemUnit(item) ? perSlabQty(item) : 1;
+                    let allowed = slabsLeft * perSlabQty(item);
+                    const hasLimit = scheme.maxQtyPerCustomer != null && scheme.customerRemainingQty != null;
+                    if (hasLimit) {
+                        const limit = Number(scheme.customerRemainingQty) + Number(scheme.appliedQty || 0);
+                        const others = Object.entries(current).reduce(
+                            (sum, [k, v]) => sum + (k === key ? 0 : Number(v) || 0),
+                            0
+                        );
+                        allowed = Math.max(0, Math.min(allowed, limit - others));
+                    }
+                    let nextQty = Math.min(qty, allowed);
+                    if (step > 1 && nextQty > 0) nextQty = Math.floor(nextQty / step) * step;
+                    if (nextQty <= 0 && allowed >= step) nextQty = step;
+                    if (nextQty > 0) clamped[key] = nextQty;
+                }
+                const target = defaultTargetItem(scheme);
+                const finalPicks = Object.keys(clamped).length
+                    ? clamped
+                    : target && slabsLeft > 0
+                      ? { [itemKey(target)]: perSlabQty(target) }
+                      : {};
+
+                if (JSON.stringify(next[id] || {}) !== JSON.stringify(finalPicks)) {
+                    next[id] = finalPicks;
+                    changed = true;
+                }
+                remaining = Math.max(0, roundToDecimals(remaining - takenOfPicks(scheme, finalPicks)));
+            }
+            return changed ? next : prev;
+        });
+        // eslint-disable-next-line react-hooks/exhaustive-deps -- clamp from selection / pool only
+    }, [open, isLoaded, billSummary, selectedSchemeIds, availableSchemeList]);
 
     const applySelectedSchemes = useCallback(() => {
         onApply(
