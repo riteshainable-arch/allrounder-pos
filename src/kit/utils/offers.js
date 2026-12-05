@@ -7,23 +7,20 @@ export const parseOfferRatio = (offerTypeName = "") => {
     };
 };
 
+/** `quantity` is the paid/main qty. Free qty follows the buy+free ratio (e.g. 1+1 → free = paid). */
 export const getOfferDistribution = (quantity, offerTypeName) => {
+    const paidQty = Number(quantity) || 0;
     const { buy, free } = parseOfferRatio(offerTypeName);
 
-    if (!buy || !free) {
+    if (!buy || !free || paidQty <= 0) {
         return {
-            paidQty: quantity,
+            paidQty,
             freeQty: 0,
         };
     }
 
-    const setSize = buy + free;
-
-    const fullSets = Math.floor(quantity / setSize);
-    const remaining = quantity % setSize;
-
     return {
-        paidQty: fullSets * buy + remaining,
-        freeQty: fullSets * free,
+        paidQty,
+        freeQty: Math.floor(paidQty / buy) * free,
     };
 };

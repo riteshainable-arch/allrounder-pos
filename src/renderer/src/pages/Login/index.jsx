@@ -37,7 +37,7 @@ const loginSchema = yup.object().shape({
 
 export default function Login() {
   const navigate = useNavigate();
-  const [isPasswordShown, setIsPasswordShown] = useState(true)
+  const [isPasswordShown, setIsPasswordShown] = useState(false)
   const [loginErrorMessage, setLoginErrorMessage] = useState('')
 
   const { create: onLoginAccount } = useSWRLogin()

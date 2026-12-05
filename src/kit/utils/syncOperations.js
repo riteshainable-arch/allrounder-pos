@@ -240,6 +240,24 @@ export const syncStores = async ({
     };
 };
 
+const fetchAllCustomersForSync = async ({ onPage } = {}) => {
+    const pageSize = 500;
+    let page = 1;
+    let totalPages = 1;
+    const customers = [];
+
+    do {
+        const customerResponse = await getAllCustomersForSync({ page, size: pageSize });
+        const batch = customerResponse?.data || [];
+        customers.push(...batch);
+        totalPages = Number(customerResponse?.meta?.totalPages || 1);
+        onPage?.({ page, totalPages, loaded: customers.length, totalItems: customerResponse?.meta?.totalItems });
+        page += 1;
+    } while (page <= totalPages);
+
+    return customers;
+};
+
 export const syncCustomersLocal = async ({
     step = 3,
     totalSteps = INITIAL_SYNC_STEPS,
@@ -254,8 +272,19 @@ export const syncCustomersLocal = async ({
         })
     );
 
-    const customerResponse = await getAllCustomersForSync({ page: 1, size: 100000 });
-    const customers = customerResponse.data || [];
+    const customers = await fetchAllCustomersForSync({
+        onPage: ({ loaded, totalItems }) => {
+            onProgress?.(
+                buildSyncProgress({
+                    step,
+                    totalSteps,
+                    current: loaded,
+                    total: Number(totalItems) || loaded,
+                    label: "Fetching customers from server...",
+                })
+            );
+        },
+    });
     const total = customers.length;
 
     onProgress?.(
@@ -288,8 +317,16 @@ export const syncCustomersLocal = async ({
 };
 
 export const syncCustomers = async ({ onProgress } = {}) => {
-    const customerResponse = await getAllCustomersForSync({ page: 1, size: 100000 });
-    const customers = customerResponse.data || [];
+    const customers = await fetchAllCustomersForSync({
+        onPage: ({ loaded, totalItems }) => {
+            onProgress?.({
+                label: "Fetching customers from server...",
+                current: loaded,
+                total: Number(totalItems) || loaded,
+                detail: `${formatCount(loaded)} / ${formatCount(totalItems || loaded)}`,
+            });
+        },
+    });
     const total = customers.length;
 
     onProgress?.({

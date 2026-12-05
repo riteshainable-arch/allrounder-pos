@@ -182,6 +182,7 @@ export default function Dashboard() {
     const [pendingBillData, setPendingBillData] = useState(null);
     const [showLogoutDialog, setShowLogoutDialog] = useState(false);
     const [customerProfiles, setCustomerProfiles] = useState([]);
+    const [isCustomerLookupLoading, setIsCustomerLookupLoading] = useState(false);
     const [isSyncProductLoading, setIsSyncProductLoading] = useState(false);
     const [isSyncCustomerLoading, setIsSyncCustomerLoading] = useState(false);
     const [isSyncStoreLoading, setIsSyncStoreLoading] = useState(false);
@@ -309,7 +310,7 @@ export default function Dashboard() {
         (item) => item.phone === phone
     );
 
-    const isNewCustomer = !!phone && !selectedCustomerProfile;
+    const isNewCustomer = String(phone || "").length === 10 && !selectedCustomerProfile;
 
     const productOptions = useMemo(() => {
         return (
@@ -331,16 +332,21 @@ export default function Dashboard() {
     //     [customerProfiles]
     // );
 
-    const customerOptions = useMemo(
-        () =>
-            customerProfiles?.map((customer) => ({
-                label: `${customer.phone}`,
-                value: customer.id ?? "",
-                name: `${customer.firstName ?? ""} ${customer.lastName ?? ""}`.trim(),
-                gstNumber: customer.gstNumber,
-            })) ?? [],
-        [customerProfiles]
-    );
+    const customerOptions = useMemo(() => {
+        const digits = String(inputValue || phone || "").replace(/\D/g, "");
+        if (digits.length !== 10) return [];
+
+        return (
+            customerProfiles
+                ?.filter((customer) => String(customer.phone) === digits)
+                .map((customer) => ({
+                    label: `${customer.phone}`,
+                    value: customer.id ?? "",
+                    name: `${customer.firstName ?? ""} ${customer.lastName ?? ""}`.trim(),
+                    gstNumber: customer.gstNumber,
+                })) ?? []
+        );
+    }, [customerProfiles, inputValue, phone]);
 
     const gstCustomerOptions = useMemo(
     () =>
@@ -1096,16 +1102,19 @@ export default function Dashboard() {
             const currentRows = prev;
             const paidRow = currentRows.find(x => x.id === product.id);
             const freeRow = currentRows.find(x => x.offerForId === product.id);
-            const quantity = roundQty((paidRow?.quantity || 0) + (freeRow?.quantity || 0) + extraQty);
             const { buy, free } = parseOfferRatio(offer?.offerTypeName || "");
-            const initialSetQty = buy && free ? buy + free : quantity;
+            // BUY_X_GET_Y: quantity means paid/main qty; free row syncs from ratio (1+1 → free = paid).
+            const paidQtyForOffer = paidRow
+                ? roundQty((paidRow.quantity || 0) + extraQty)
+                : roundQty(buy || 1);
+            const quantity = roundQty((paidRow?.quantity || 0) + (freeRow?.quantity || 0) + extraQty);
 
             switch (offer?.offerType) {
                 case offerTypes.BUY_X_GET_Y:
                     nextRows = applyBuyXGetY(
                         currentRows,
                         product,
-                        paidRow || freeRow || product.loose ? quantity : initialSetQty
+                        Math.max(roundQty(product.loose ? 0.001 : 1), paidQtyForOffer)
                     );
                     break;
 
@@ -1301,8 +1310,16 @@ export default function Dashboard() {
             const offer = row.offers?.[0];
 
             switch (offer?.offerType) {
-                case offerTypes.BUY_X_GET_Y:
-                    return applyBuyXGetY(prev, row, Math.max(1, totalQty));
+                case offerTypes.BUY_X_GET_Y: {
+                    // +/- and typed qty apply to the paid/main row; free qty mirrors the offer ratio.
+                    const paidQty =
+                        action === "input"
+                            ? nextQty(quantity)
+                            : action === "increment"
+                                ? nextQty(row.quantity + 1)
+                                : nextQty(row.quantity - 1);
+                    return applyBuyXGetY(prev, row, paidQty);
+                }
 
                 case offerTypes.BUY_X_GET_Y_CHOICE: {
                     const paidQty =
@@ -2792,12 +2809,93 @@ export default function Dashboard() {
     };
 
     useEffect(() => {
-        loadCustomers(inputValue, gstCustomersOnly);
-    }, [inputValue]);
+        const digits = String(inputValue || "").replace(/\D/g, "");
+
+        if (digits.length !== 10) {
+            if (digits.length < 10) {
+                setCustomerProfiles([]);
+            }
+            setIsCustomerLookupLoading(false);
+            return;
+        }
+
+        let cancelled = false;
+        setIsCustomerLookupLoading(true);
+
+        (async () => {
+            try {
+                const customers = await window.api.getCustomers(digits, gstCustomersOnly);
+                if (cancelled) return;
+
+                const exactMatches = (customers || []).filter(
+                    (customer) => String(customer.phone) === digits
+                );
+                setCustomerProfiles(exactMatches);
+
+                const exact = exactMatches[0];
+                if (exact) {
+                    setValue("phone", digits, {
+                        shouldValidate: true,
+                        shouldDirty: true,
+                        shouldTouch: true,
+                    });
+                    setCustomerId(exact.id ?? null);
+                    setValue(
+                        "name",
+                        `${exact.firstName ?? ""} ${exact.lastName ?? ""}`.trim(),
+                        {
+                            shouldValidate: true,
+                            shouldDirty: true,
+                            shouldTouch: true,
+                        }
+                    );
+                    if (gstCustomersOnly) {
+                        setValue("gstNumber", exact.gstNumber ?? "", {
+                            shouldValidate: true,
+                            shouldDirty: true,
+                            shouldTouch: true,
+                        });
+                    }
+                    setInputValue("");
+                    window.setTimeout(() => barcodeSearchRef.current?.focus?.(), 0);
+                } else {
+                    setCustomerId(null);
+                    setValue("phone", digits, {
+                        shouldValidate: true,
+                        shouldDirty: true,
+                        shouldTouch: true,
+                    });
+                    setValue("name", "", {
+                        shouldValidate: true,
+                        shouldDirty: true,
+                        shouldTouch: true,
+                    });
+                }
+            } catch (error) {
+                if (cancelled) return;
+                await logPosError(error, {
+                    type: "customer-load-error",
+                    source: "phone-autofetch",
+                });
+                setCustomerProfiles([]);
+                setCustomerId(null);
+                setValue("phone", digits, {
+                    shouldValidate: true,
+                    shouldDirty: true,
+                    shouldTouch: true,
+                });
+            } finally {
+                if (!cancelled) setIsCustomerLookupLoading(false);
+            }
+        })();
+
+        return () => {
+            cancelled = true;
+        };
+    }, [inputValue, gstCustomersOnly]);
 
     useEffect(() => {
         loadProducts("");
-        loadCustomers("", gstCustomersOnly);
         loadStores();
     }, []);
 
@@ -2998,7 +3096,7 @@ export default function Dashboard() {
                                                 <KitCreatableSelect
                                                     ref={customerNumberRef}
                                                     autoFocus
-                                                    placeholder="Search Customer"
+                                                    placeholder="Enter 10-digit number"
                                                     placeholderFontSize={14}
                                                     inputFontSize={14}
                                                     size="small"
@@ -3007,6 +3105,18 @@ export default function Dashboard() {
                                                     value={value ? { label: value, value } : null}
                                                     inputValue={inputValue}
                                                     error={!!errors.phone}
+                                                    menuIsOpen={
+                                                        String(inputValue || "").replace(/\D/g, "").length === 10 &&
+                                                        !isCustomerLookupLoading &&
+                                                        customerOptions.length === 0
+                                                    }
+                                                    formatCreateLabel={(input) => `Create "${String(input).replace(/\D/g, "")}"`}
+                                                    isValidNewOption={(input) =>
+                                                        String(input || "").replace(/\D/g, "").length === 10 &&
+                                                        !isCustomerLookupLoading &&
+                                                        customerOptions.length === 0
+                                                    }
+                                                    isLoading={isCustomerLookupLoading}
                                                     onKeyDown={(event) => {
                                                         if (blurOnEscape(event, customerNumberRef)) return;
 
@@ -3015,14 +3125,27 @@ export default function Dashboard() {
                                                             window.setTimeout(() => customerNameRef.current?.focus(), 0);
                                                         }
                                                     }}
-                                                    onInputChange={(value, meta) => {
+                                                    onInputChange={(nextValue, meta) => {
                                                         if (meta.action === "input-change") {
-                                                            const digits = value.replace(/\D/g, "").slice(0, 10);
+                                                            const digits = nextValue.replace(/\D/g, "").slice(0, 10);
                                                             setInputValue(digits);
-                                                            setValue("name", "");
+                                                            onChange(digits);
+                                                            setCustomerId(null);
+                                                            setValue("name", "", {
+                                                                shouldValidate: true,
+                                                                shouldDirty: true,
+                                                                shouldTouch: true,
+                                                            });
+                                                            if (gstCustomersOnly) {
+                                                                setValue("gstNumber", "", {
+                                                                    shouldValidate: true,
+                                                                    shouldDirty: true,
+                                                                    shouldTouch: true,
+                                                                });
+                                                            }
                                                             return digits;
                                                         }
-                                                        return value;
+                                                        return nextValue;
                                                     }}
                                                     onBlur={() => {
                                                         if (inputValue && inputValue !== value) {
@@ -3033,7 +3156,9 @@ export default function Dashboard() {
                                                     onChange={(option) => {
                                                         if (!option) {
                                                             onChange("");
+                                                            setInputValue("");
                                                             setCustomerId(null);
+                                                            setCustomerProfiles([]);
                                                             setValue("name", "", {
                                                                 shouldValidate: true,
                                                                 shouldDirty: true,
@@ -3049,7 +3174,24 @@ export default function Dashboard() {
                                                             customerSelectionModeRef.current = null;
                                                             return;
                                                         }
-                                                        onChange(option.label);
+
+                                                        const selectedPhone = String(option.label ?? option.value ?? "").replace(/\D/g, "").slice(0, 10);
+                                                        onChange(selectedPhone);
+
+                                                        if (option.__isNew__) {
+                                                            setCustomerId(null);
+                                                            setCustomerProfiles([]);
+                                                            setValue("name", "", {
+                                                                shouldValidate: true,
+                                                                shouldDirty: true,
+                                                                shouldTouch: true,
+                                                            });
+                                                            setInputValue("");
+                                                            customerSelectionModeRef.current = null;
+                                                            window.setTimeout(() => customerNameRef.current?.focus(), 0);
+                                                            return;
+                                                        }
+
                                                         setCustomerId(option.value);
                                                         setValue("name", option.name ?? "", {
                                                             shouldValidate: true,
