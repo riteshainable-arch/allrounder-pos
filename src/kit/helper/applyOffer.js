@@ -1,17 +1,31 @@
 import { toast } from "react-toastify";
 import { offerTypes } from "../configs/general";
-import { getOfferDistribution, parseOfferRatio } from "../utils/offers";
+import {
+    getOfferDistribution,
+    getOfferDistributionFromPaid,
+    resolveOfferRatio,
+} from "../utils/offers";
 
-export const applyBuyXGetY = (cart, row, quantity) => {
-    const { paidQty, freeQty } = getOfferDistribution(quantity, row.offers[0].offerTypeName);
-    const { buy, free } = parseOfferRatio(row.offers[0].offerTypeName);
+/**
+ * Apply Buy X Get Y.
+ * @param quantity units to distribute
+ * @param options.fromPaid when true, `quantity` is the paid/main qty (free mirrors ratio).
+ */
+export const applyBuyXGetY = (cart, row, quantity, options = {}) => {
+    const offer = row?.offers?.[0];
+    const { paidQty, freeQty } = options.fromPaid
+        ? getOfferDistributionFromPaid(quantity, offer)
+        : getOfferDistribution(quantity, offer);
+    const { buy, free } = resolveOfferRatio(offer);
     const mrp = Number(row.latestMRP);
     const sale = Number(row.price);
     // Paid groups that have already earned free items
     const mrpPaidQty =
-        buy === 1
-            ? Math.min(paidQty, Math.ceil(freeQty / free))
-            : Math.floor(freeQty / free) * buy;
+        buy > 0 && free > 0
+            ? buy === 1
+                ? Math.min(paidQty, Math.ceil(freeQty / free))
+                : Math.floor(freeQty / free) * buy
+            : 0;
     // Remaining paid items
     const salePaidQty = paidQty - mrpPaidQty;
     const totalPrice = mrpPaidQty * mrp + salePaidQty * sale;

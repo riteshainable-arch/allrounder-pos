@@ -31,7 +31,7 @@ import { format, formatDistanceToNow } from "date-fns";
 import { ProductOption } from "../../components/Dashboard/ProductOption";
 import { applyBuyXGetY, applyBuyXGetYChoice, applyComboOffer, applyDiscountOffer, applyFOCOffer, updateNormalRow } from "../../../../kit/helper/applyOffer";
 import OfferChoiceModal from "../../components/Dashboard/OfferChoiceModal";
-import { parseOfferRatio } from "../../../../kit/utils/offers";
+import { isBuyXGetYOfferType, resolveOfferRatio } from "../../../../kit/utils/offers";
 import ComboOfferModal from "../../components/Dashboard/ComboOfferModal";
 import FOCOfferModal from "../../components/Dashboard/FOCOfferModal";
 import useKeyboardShortcuts from "../../../../kit/hooks/useKeyboardShortcuts";
@@ -1102,23 +1102,23 @@ export default function Dashboard() {
             const currentRows = prev;
             const paidRow = currentRows.find(x => x.id === product.id);
             const freeRow = currentRows.find(x => x.offerForId === product.id);
-            const { buy, free } = parseOfferRatio(offer?.offerTypeName || "");
-            // BUY_X_GET_Y: quantity means paid/main qty; free row syncs from ratio (1+1 → free = paid).
-            const paidQtyForOffer = paidRow
-                ? roundQty((paidRow.quantity || 0) + extraQty)
-                : roundQty(buy || 1);
+            const { buy, free } = resolveOfferRatio(offer);
             const quantity = roundQty((paidRow?.quantity || 0) + (freeRow?.quantity || 0) + extraQty);
+            // First add: seed a full buy+free set (1+1 → 2 units → paid 1 free 1).
+            const initialSetQty = buy && free ? buy + free : quantity;
 
-            switch (offer?.offerType) {
-                case offerTypes.BUY_X_GET_Y:
+            switch (true) {
+                case isBuyXGetYOfferType(offer?.offerType):
                     nextRows = applyBuyXGetY(
                         currentRows,
                         product,
-                        Math.max(roundQty(product.loose ? 0.001 : 1), paidQtyForOffer)
+                        paidRow || freeRow || product.loose
+                            ? quantity
+                            : initialSetQty
                     );
                     break;
 
-                case offerTypes.BUY_X_GET_Y_CHOICE: {
+                case offer?.offerType === offerTypes.BUY_X_GET_Y_CHOICE: {
                     const existingPaid = currentRows.find(x => x.id === product.id);
                     setSelectedRow(existingPaid || product);
                     setShowBuyWithoutOffer(!existingPaid);
@@ -1154,7 +1154,7 @@ export default function Dashboard() {
                 //     return prev;
                 // }
 
-                case offerTypes.COMBO: {
+                case offer?.offerType === offerTypes.COMBO: {
                     const normalRow = currentRows.find(
                         x =>
                             x.id === product.id &&
@@ -1207,7 +1207,7 @@ export default function Dashboard() {
                 //     return prev;
                 // }
 
-                case offerTypes.FOC_WITH_OFFER_PRICE: {
+                case offer?.offerType === offerTypes.FOC_WITH_OFFER_PRICE: {
                     const hasComboPrice = Number(offer.reward?.comboSalesPrice || 0) > 0;
                     const hasAlternateItems = (offer.alternateItems?.length || 0) > 0;
                     const comboSameAsSalePrice = Number(offer.reward?.comboSalesPrice || 0) === Number(product.salePrice);
@@ -1257,7 +1257,7 @@ export default function Dashboard() {
                     return currentRows;
                 }
 
-                case offerTypes.DISCOUNT:
+                case offer?.offerType === offerTypes.DISCOUNT:
                     nextRows = applyDiscountOffer(currentRows, product, quantity);
                     break;
 
@@ -1309,8 +1309,8 @@ export default function Dashboard() {
 
             const offer = row.offers?.[0];
 
-            switch (offer?.offerType) {
-                case offerTypes.BUY_X_GET_Y: {
+            switch (true) {
+                case isBuyXGetYOfferType(offer?.offerType): {
                     // +/- and typed qty apply to the paid/main row; free qty mirrors the offer ratio.
                     const paidQty =
                         action === "input"
@@ -1318,10 +1318,10 @@ export default function Dashboard() {
                             : action === "increment"
                                 ? nextQty(row.quantity + 1)
                                 : nextQty(row.quantity - 1);
-                    return applyBuyXGetY(prev, row, paidQty);
+                    return applyBuyXGetY(prev, row, paidQty, { fromPaid: true });
                 }
 
-                case offerTypes.BUY_X_GET_Y_CHOICE: {
+                case offer?.offerType === offerTypes.BUY_X_GET_Y_CHOICE: {
                     const paidQty =
                         action === "input"
                             ? totalQty
@@ -1364,13 +1364,13 @@ export default function Dashboard() {
                 //     return syncComboRows(updated, row.id);
                 // }
 
-                case offerTypes.COMBO: {
+                case offer?.offerType === offerTypes.COMBO: {
                     const requiredQty = Number(row.offers[0].requiredItem.chargeableQty);
 
-                    let totalQty;
+                    let comboTotalQty;
 
                     if (row.comboStatus === "WITH_COMBO") {
-                        totalQty =
+                        comboTotalQty =
                             action === "increment"
                                 ? row.quantity + requiredQty
                                 : Math.max(requiredQty, row.quantity - requiredQty);
@@ -1381,16 +1381,16 @@ export default function Dashboard() {
                                 x.comboStatus === "WITH_COMBO"
                         );
 
-                        totalQty = (comboRow?.quantity || 0) +
+                        comboTotalQty = (comboRow?.quantity || 0) +
                             (action === "increment"
                                 ? row.quantity + 1
                                 : Math.max(1, row.quantity - 1));
                     }
 
-                    return applyComboOffer(prev, row, totalQty);
+                    return applyComboOffer(prev, row, comboTotalQty);
                 }
 
-                case offerTypes.FOC_WITH_OFFER_PRICE: {
+                case offer?.offerType === offerTypes.FOC_WITH_OFFER_PRICE: {
                     const paidQty =
                         action === "input"
                             ? totalQty
@@ -1414,7 +1414,7 @@ export default function Dashboard() {
                     return prev;
                 }
 
-                case offerTypes.DISCOUNT:
+                case offer?.offerType === offerTypes.DISCOUNT:
                     return applyDiscountOffer(prev, row, Math.max(1, totalQty));
 
                 default:
@@ -1438,7 +1438,11 @@ export default function Dashboard() {
             return false;
         }
 
-        if (![offerTypes.BUY_X_GET_Y, offerTypes.BUY_X_GET_Y_CHOICE, offerTypes.FOC_WITH_OFFER_PRICE].includes(offerType)) {
+        if (
+            !isBuyXGetYOfferType(offerType) &&
+            offerType !== offerTypes.BUY_X_GET_Y_CHOICE &&
+            offerType !== offerTypes.FOC_WITH_OFFER_PRICE
+        ) {
             setCartRows(prev => prev.filter(item =>
                 item.id !== selectedRow.id && item.offerForId !== selectedRow.id
             ));
@@ -1450,7 +1454,7 @@ export default function Dashboard() {
         const isWithoutOffer =
             row.offerChoiceStatus === "WITHOUT_OFFER" ||
             row.focStatus === "WITHOUT_OFFER" ||
-            (offerType === offerTypes.BUY_X_GET_Y && !hasFreeRow);
+            (isBuyXGetYOfferType(offerType) && !hasFreeRow);
 
         if (isWithoutOffer) {
             setCartRows(prev => prev.filter(item =>
@@ -1835,7 +1839,7 @@ export default function Dashboard() {
             return;
         }
         setCartRows((prev) => {
-            const isBuyXGetYFreeItem = selectedRow?.isOfferItem && selectedRow?.offers?.[0]?.offerType === offerTypes.BUY_X_GET_Y;
+            const isBuyXGetYFreeItem = selectedRow?.isOfferItem && isBuyXGetYOfferType(selectedRow?.offers?.[0]?.offerType);
 
             if (isBuyXGetYFreeItem) {
                 const paidId = selectedRow.offerForId;
@@ -2104,7 +2108,7 @@ export default function Dashboard() {
             headerClassName: "sticky-column",
             cellClassName: "sticky-column",
             renderCell: (params) => {
-                const isBuyXGetYOffer = params.row.offers?.[0]?.offerType === offerTypes.BUY_X_GET_Y;
+                const isBuyXGetYOffer = isBuyXGetYOfferType(params.row.offers?.[0]?.offerType);
 
                 if (params.row.isLoyaltyReward) {
                     return (
