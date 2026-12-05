@@ -45,6 +45,25 @@ export const isBuyXGetYOfferType = (offerType = "") => {
     return /^\d+\s*\+\s*\d+$/.test(type);
 };
 
+/** Pick the Buy X Get Y offer POS should apply (ignore MRP — any selected MRP still gets the offer). */
+export const pickBuyXGetYOffer = (product) => {
+    const offers = Array.isArray(product?.offers) ? product.offers : [];
+    const candidates = [
+        product?.bestOffer,
+        ...offers.filter((offer) => !offer?.isNearEligible),
+        ...offers,
+    ].filter(Boolean);
+
+    return (
+        candidates.find((offer) => isBuyXGetYOfferType(offer?.offerType)) ||
+        candidates.find((offer) => {
+            const ratio = resolveOfferRatio(offer);
+            return ratio.buy > 0 && ratio.free > 0;
+        }) ||
+        null
+    );
+};
+
 /**
  * Paid/main qty → free qty for Buy X Get Y (1+1 → free = paid).
  * Used when cashier edits the paid row quantity.

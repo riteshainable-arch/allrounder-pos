@@ -6,8 +6,19 @@ import { formatBillsForUpload } from "./billPayments";
 import { filterBillsForCashier } from "./cashierBills";
 
 export const SYNC_INTERVAL_MS = 30 * 60 * 1000;
-export const PRICE_CHECK_INTERVAL_MS = 60 * 1000;
 const PRODUCT_SYNC_AT_KEY = "posProductsSyncedAt";
+
+/** Minutes between POS product delta syncs (Price Manager / Busy MRP). Default 4 if env not set. */
+const PRODUCT_SYNC_INTERVAL_MINUTES = (() => {
+    const raw = Number(
+        (typeof import.meta !== "undefined" && import.meta.env?.VITE_PRODUCT_SYNC_INTERVAL_MINUTES) ||
+            process.env.VITE_PRODUCT_SYNC_INTERVAL_MINUTES ||
+            4
+    );
+    if (!Number.isFinite(raw) || raw <= 0) return 4;
+    return Math.min(60, Math.max(0.25, raw));
+})();
+export const PRICE_CHECK_INTERVAL_MS = Math.round(PRODUCT_SYNC_INTERVAL_MINUTES * 60 * 1000);
 export const DEFAULT_STORE_ID = 1;
 export const DEFAULT_LIMIT = 20;
 export const INITIAL_SYNC_STEPS = 2;

@@ -31,7 +31,7 @@ import { format, formatDistanceToNow } from "date-fns";
 import { ProductOption } from "../../components/Dashboard/ProductOption";
 import { applyBuyXGetY, applyBuyXGetYChoice, applyComboOffer, applyDiscountOffer, applyFOCOffer, updateNormalRow } from "../../../../kit/helper/applyOffer";
 import OfferChoiceModal from "../../components/Dashboard/OfferChoiceModal";
-import { isBuyXGetYOfferType, resolveOfferRatio } from "../../../../kit/utils/offers";
+import { isBuyXGetYOfferType, pickBuyXGetYOffer, resolveOfferRatio } from "../../../../kit/utils/offers";
 import ComboOfferModal from "../../components/Dashboard/ComboOfferModal";
 import FOCOfferModal from "../../components/Dashboard/FOCOfferModal";
 import useKeyboardShortcuts from "../../../../kit/hooks/useKeyboardShortcuts";
@@ -1029,7 +1029,10 @@ export default function Dashboard() {
 
         const stockPriceLayers = Array.isArray(product.priceLayers)
             ? product.priceLayers.filter(
-                (layer) => layer.isActive !== false && Number.isFinite(Number(layer.salePrice))
+                (layer) =>
+                    layer.isActive !== false &&
+                    Number(layer.salePrice) > 0 &&
+                    Number.isFinite(Number(layer.salePrice))
             )
             : [];
         // Other MRPs of the item (BUSY purchases / manual) that have no stock layer: offered next to the stock layers.
@@ -1054,7 +1057,7 @@ export default function Dashboard() {
                     isPriceOption: true,
                     isDefault: !!option.isDefault,
                 }))
-                .filter((layer) => Number.isFinite(Number(layer.salePrice)))
+                .filter((layer) => Number(layer.salePrice) > 0 && Number.isFinite(Number(layer.salePrice)))
             : [];
         const activePriceLayers = [...stockPriceLayers, ...optionLayers];
 
@@ -1071,6 +1074,9 @@ export default function Dashboard() {
             return;
         }
 
+        // Offer on product → always keep it on the cart row, for whichever MRP was picked.
+        const buyXGetYOffer = pickBuyXGetYOffer(product);
+
         if (selectedPriceLayer) {
             // One cart row per MRP: the chosen price layer is part of the row id, so another MRP of the same item is a
             // new row instead of overwriting the first one (the same MRP again adds to its own row).
@@ -1086,6 +1092,14 @@ export default function Dashboard() {
                 mrp: selectedPriceLayer.mrp ?? product.mrp,
                 // An MRP option has no stock layer: bill it like a product without layers.
                 inventoryPriceLayerId: selectedPriceLayer.isPriceOption ? null : (selectedPriceLayer.id ?? null),
+                offers: buyXGetYOffer
+                    ? [buyXGetYOffer, ...(product.offers || []).filter((o) => o !== buyXGetYOffer)]
+                    : product.offers,
+            };
+        } else if (buyXGetYOffer) {
+            product = {
+                ...product,
+                offers: [buyXGetYOffer, ...(product.offers || []).filter((o) => o !== buyXGetYOffer)],
             };
         }
 
@@ -1095,7 +1109,7 @@ export default function Dashboard() {
             return;
         }
 
-        const offer = product.offers?.[0];
+        const offer = buyXGetYOffer || product.offers?.[0];
         let nextRows = cartRows;
 
         setCartRows((prev) => {
@@ -1106,9 +1120,11 @@ export default function Dashboard() {
             const quantity = roundQty((paidRow?.quantity || 0) + (freeRow?.quantity || 0) + extraQty);
             // First add: seed a full buy+free set (1+1 → 2 units → paid 1 free 1).
             const initialSetQty = buy && free ? buy + free : quantity;
+            const shouldApplyBuyXGetY =
+                isBuyXGetYOfferType(offer?.offerType) || (buy > 0 && free > 0);
 
             switch (true) {
-                case isBuyXGetYOfferType(offer?.offerType):
+                case shouldApplyBuyXGetY:
                     nextRows = applyBuyXGetY(
                         currentRows,
                         product,
@@ -1307,10 +1323,11 @@ export default function Dashboard() {
 
             const isIncrease = totalQty > oldTotal;
 
-            const offer = row.offers?.[0];
+            const offer = pickBuyXGetYOffer(row) || row.offers?.[0];
+            const offerRatio = resolveOfferRatio(offer);
 
             switch (true) {
-                case isBuyXGetYOfferType(offer?.offerType): {
+                case isBuyXGetYOfferType(offer?.offerType) || (offerRatio.buy > 0 && offerRatio.free > 0): {
                     // +/- and typed qty apply to the paid/main row; free qty mirrors the offer ratio.
                     const paidQty =
                         action === "input"
@@ -1318,7 +1335,10 @@ export default function Dashboard() {
                             : action === "increment"
                                 ? nextQty(row.quantity + 1)
                                 : nextQty(row.quantity - 1);
-                    return applyBuyXGetY(prev, row, paidQty, { fromPaid: true });
+                    const rowWithOffer = offer
+                        ? { ...row, offers: [offer, ...(row.offers || []).filter((o) => o !== offer)] }
+                        : row;
+                    return applyBuyXGetY(prev, rowWithOffer, paidQty, { fromPaid: true });
                 }
 
                 case offer?.offerType === offerTypes.BUY_X_GET_Y_CHOICE: {
