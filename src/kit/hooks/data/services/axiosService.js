@@ -3,15 +3,20 @@ import storage from '../services/storage'
 import { toast } from 'react-toastify'
 import authConfig from '../../../configs/auth'
 import { logPosError } from '../../../utils/errorLogger'
+import { getApiBaseUrl } from '../../../utils/apiEnvironment'
 
 const axiosInstance = axios.create({
-  baseURL: import.meta.env.VITE_BASE_URL,
+  baseURL: getApiBaseUrl(),
   timeout: 15000,
 })
 
-const apiBaseUrl = import.meta.env.VITE_BASE_URL || ''
-const isNgrokApi = apiBaseUrl.includes('ngrok')
+/** Call after Local/Live change on login so all API calls use the new base. */
+export const applyAxiosBaseUrl = (baseUrl = getApiBaseUrl()) => {
+  axiosInstance.defaults.baseURL = String(baseUrl || '').replace(/\/$/, '')
+}
 
+// Apply persisted Local/Live preference as soon as the app loads.
+applyAxiosBaseUrl()
 
 /** Add request/response interceptor */
 let isRefreshing = false // Flag to prevent multiple refresh calls
@@ -19,7 +24,8 @@ let refreshSubscribers = []
 
 axiosInstance.interceptors.request.use(
   (config) => {
-    if (isNgrokApi) {
+    const base = axiosInstance.defaults.baseURL || getApiBaseUrl() || ''
+    if (String(base).includes('ngrok')) {
       config.headers['ngrok-skip-browser-warning'] = 'true'
     }
 
@@ -272,4 +278,4 @@ function handleLogout() {
   window.location.href = '/login' // Example: Redirect to login page
 }
 
-export default { get, post, patch, put, remove, request }
+export default { get, post, patch, put, remove, request, applyAxiosBaseUrl }

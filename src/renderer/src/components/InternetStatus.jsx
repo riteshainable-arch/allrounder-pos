@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import Tooltip from "@mui/material/Tooltip";
+import { getApiBaseUrl } from "../../../kit/utils/apiEnvironment";
 
 const CHECK_INTERVAL_MS = 15000;
 const CHECK_TIMEOUT_MS = 5000;
@@ -25,8 +26,6 @@ const WifiIcon = ({ off }) => (
     </svg>
 );
 
-const API_BASE_URL = import.meta.env.VITE_BASE_URL || "";
-
 /**
  * Small header indicator: green = internet / server reachable, red = offline.
  * navigator.onLine alone is not enough (wifi connected without internet reports
@@ -41,7 +40,8 @@ export default function InternetStatus() {
             setState("offline");
             return;
         }
-        if (!API_BASE_URL) {
+        const apiBaseUrl = getApiBaseUrl();
+        if (!apiBaseUrl) {
             setState("online");
             return;
         }
@@ -49,7 +49,7 @@ export default function InternetStatus() {
         const timeout = setTimeout(() => controller.abort(), CHECK_TIMEOUT_MS);
         try {
             // no-cors: any response (even 404) means the server is reachable
-            await fetch(API_BASE_URL, { method: "GET", mode: "no-cors", cache: "no-store", signal: controller.signal });
+            await fetch(apiBaseUrl, { method: "GET", mode: "no-cors", cache: "no-store", signal: controller.signal });
             setState("online");
         } catch {
             setState("server-down");
