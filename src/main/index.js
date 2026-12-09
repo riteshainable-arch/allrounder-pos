@@ -755,10 +755,15 @@ app.whenReady().then(async () => {
       insertColumns.push("billJson", "createdAt")
       values.push(JSON.stringify(billToSave), new Date().toISOString())
 
+      const updateAssignments = insertColumns
+        .filter((col) => col !== "indexNo")
+        .map((col) => `${col} = excluded.${col}`)
+
       return new Promise((resolve, reject) => {
         db.run(
           `INSERT INTO bills (${insertColumns.join(", ")})
-           VALUES (${insertColumns.map(() => "?").join(", ")})`,
+           VALUES (${insertColumns.map(() => "?").join(", ")})
+           ON CONFLICT(indexNo) DO UPDATE SET ${updateAssignments.join(", ")}`,
           values,
           function (err) {
             if (err) return reject(err)
