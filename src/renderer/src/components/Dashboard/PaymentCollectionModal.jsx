@@ -129,7 +129,7 @@ export const buildEvaluateCouponItems = (cartRows) => {
                 ...base,
                 isBillingSchemeItem: false,
                 // Keep paid scanned same-item qty out of ITEM_PRICE allocation.
-                offerId: "pos-scheme-paid",
+                excludeFromItemScheme: true,
             };
         }
         return {

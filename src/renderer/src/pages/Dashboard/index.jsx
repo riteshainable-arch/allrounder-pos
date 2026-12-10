@@ -164,6 +164,20 @@ export default function Dashboard() {
         const savedCartRows = storage.getItem(cartStorageKey);
         return Array.isArray(savedCartRows) ? savedCartRows : [];
     });
+    const cartGridContainerRef = useRef(null);
+    const prevCartLengthRef = useRef(cartRows.length);
+
+    useEffect(() => {
+        if (cartRows.length > prevCartLengthRef.current) {
+            window.requestAnimationFrame(() => {
+                const scroller = cartGridContainerRef.current?.querySelector(".MuiDataGrid-virtualScroller");
+                if (scroller) {
+                    scroller.scrollTop = scroller.scrollHeight;
+                }
+            });
+        }
+        prevCartLengthRef.current = cartRows.length;
+    }, [cartRows.length]);
     const [selectedProduct, setSelectedProduct] = useState(null);
     const [rating, setRating] = useState(0);
     const [isSavingBillLoading, setIsSavingBillLoading] = useState(false);
@@ -1124,15 +1138,17 @@ export default function Dashboard() {
                 isBuyXGetYOfferType(offer?.offerType) || (buy > 0 && free > 0);
 
             switch (true) {
-                case shouldApplyBuyXGetY:
+                case shouldApplyBuyXGetY: {
+                    // Match +/- behavior: each scan/add increments paid qty and mirrors free qty by offer ratio.
+                    const nextPaidQty = roundQty((paidRow?.quantity || 0) + extraQty);
                     nextRows = applyBuyXGetY(
                         currentRows,
                         product,
-                        paidRow || freeRow || product.loose
-                            ? quantity
-                            : initialSetQty
+                        nextPaidQty,
+                        { fromPaid: true }
                     );
                     break;
+                }
 
                 case offer?.offerType === offerTypes.BUY_X_GET_Y_CHOICE: {
                     const existingPaid = currentRows.find(x => x.id === product.id);
@@ -2302,14 +2318,23 @@ export default function Dashboard() {
                 // Item offers: the evaluated lines carry the offer price + offer tags, so the invoice total
                 // matches what was collected and the discount shows in the scheme reports.
                 saleItems: Array.isArray(paymentData.schemeCartItems)
-                    ? paymentData.schemeCartItems.map(({ id: _cartLineId, ...line }) => ({
-                        ...line,
-                        qty: Number(line.qty ?? line.quantity),
-                        mrp: roundToDecimals(line.mrp ?? 0),
-                        salePrice: roundToDecimals(line.salePrice ?? 0),
-                        isReturnBill: false,
-                        isOfferFreeItem: Boolean(line.isOfferFreeItem),
-                    }))
+                    ? paymentData.schemeCartItems.map(
+                          ({ id: _cartLineId, excludeFromItemScheme: _exclude, ...line }) => {
+                              const parsedOfferId = Number(line.offerId);
+                              return {
+                                  ...line,
+                                  offerId:
+                                      Number.isInteger(parsedOfferId) && parsedOfferId > 0
+                                          ? parsedOfferId
+                                          : null,
+                                  qty: Number(line.qty ?? line.quantity),
+                                  mrp: roundToDecimals(line.mrp ?? 0),
+                                  salePrice: roundToDecimals(line.salePrice ?? 0),
+                                  isReturnBill: false,
+                                  isOfferFreeItem: Boolean(line.isOfferFreeItem),
+                              };
+                          }
+                      )
                     : cartRows.map((item) => ({
                     itemCode: item.itemCode,
                     itemName: item.productName,
@@ -3456,7 +3481,7 @@ export default function Dashboard() {
                                         flexDirection: "column",
                                     }}
                                 >
-                                    <Box sx={{ flex: 1, minHeight: 0 }}>
+                                    <Box ref={cartGridContainerRef} sx={{ flex: 1, minHeight: 0 }}>
                                         <KitDataGrid
                                             rows={cartRows}
                                             columns={columns}

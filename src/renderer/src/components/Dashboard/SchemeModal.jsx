@@ -46,7 +46,7 @@ const buildCouponItems = (cartRows) => {
             return { ...base, isBillingSchemeItem: true };
         }
         if (code && schemeCodes.has(code)) {
-            return { ...base, isBillingSchemeItem: false, offerId: "pos-scheme-paid" };
+            return { ...base, isBillingSchemeItem: false, excludeFromItemScheme: true };
         }
         return { ...base, isBillingSchemeItem: false };
     });
