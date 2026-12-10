@@ -2335,16 +2335,47 @@ export default function Dashboard() {
                               };
                           }
                       )
-                    : cartRows.map((item) => ({
-                    itemCode: item.itemCode,
-                    itemName: item.productName,
-                    qty: item.quantity,
-                    mrp: roundToDecimals(item.latestMRP ?? item?.mrp),
-                    salePrice: roundToDecimals(item?.latestSalePrice ?? item?.salePrice ?? item?.price ?? 0),
-                    inventoryPriceLayerId: item.inventoryPriceLayerId,
-                    isReturnBill: false,
-                    isOfferFreeItem: Boolean(item.isOfferItem),
-                })),
+                    : cartRows.map((item) => {
+                        const isSchemeRow =
+                            Boolean(item.isBillingSchemeItem) ||
+                            (Boolean(item.schemeAdds) && Number(item.schemeBaseQty || 0) <= 0);
+                        const originalUnit = roundToDecimals(
+                            item.originalSalePrice ?? item.latestSalePrice ?? item.salePrice ?? item.price ?? 0
+                        );
+                        const effectiveSalePrice = isSchemeRow
+                            ? roundToDecimals(item.schemeUnitPrice ?? 0)
+                            : roundToDecimals(item?.latestSalePrice ?? item?.salePrice ?? item?.price ?? 0);
+                        const rowQty = Number(item.quantity || 0);
+                        const schemeId = item.schemeAdds
+                            ? Number(Object.keys(item.schemeAdds)[0])
+                            : Number(item.billingSchemeId || 0);
+                        const matchedScheme = isSchemeRow
+                            ? appliedSchemes.find((s) => Number(s.id) === schemeId)
+                            : null;
+                        return {
+                            itemCode: item.itemCode,
+                            itemName: item.productName,
+                            qty: rowQty,
+                            mrp: roundToDecimals(item.latestMRP ?? item?.mrp),
+                            salePrice: effectiveSalePrice,
+                            inventoryPriceLayerId: item.inventoryPriceLayerId,
+                            isReturnBill: false,
+                            isOfferFreeItem: Boolean(
+                                item.isOfferItem || item.isOfferFreeItem || (isSchemeRow && effectiveSalePrice <= 0)
+                            ),
+                            ...(isSchemeRow
+                                ? {
+                                      offerId: Number.isInteger(schemeId) && schemeId > 0 ? schemeId : null,
+                                      offerCode: matchedScheme?.schemeCode || null,
+                                      offerName: matchedScheme?.schemeName || "Billing Scheme",
+                                      offerAppliedType: "BILLING_SCHEME",
+                                      offerDiscountAmount: roundToDecimals(
+                                          Math.max(0, (originalUnit - effectiveSalePrice) * rowQty)
+                                      ),
+                                  }
+                                : {}),
+                        };
+                    }),
             };
 
             // Loyalty reward items (free for points): tagged lines + the selection the server checks and charges.
