@@ -9,9 +9,15 @@ export const parseOfferRatio = (offerTypeName = "") => {
     };
 };
 
-/** Resolve buy/free from offerTypeName, offerType ("1+1"), or required/reward qty. */
+/** Resolve buy/free from offerTypeName, offerType ("1+1"), or required/reward qty — ONLY for Buy X Get Y offers. */
 export const resolveOfferRatio = (offer) => {
     if (!offer) return { buy: 0, free: 0 };
+
+    const type = String(offer?.offerType || "").trim();
+    // Never treat Combo / Bundle, FOC, Choice, or Discount offers as Buy X Get Y.
+    if (type && !isBuyXGetYOfferType(type)) {
+        return { buy: 0, free: 0 };
+    }
 
     for (const raw of [offer.offerTypeName, offer.offerType]) {
         const parsed = parseOfferRatio(raw || "");
@@ -30,7 +36,6 @@ export const resolveOfferRatio = (offer) => {
         return { buy: chargeable, free: freeFromReward };
     }
 
-    const type = String(offer?.offerType || "").trim();
     if (type === "Buy X Get Y" || type === "1+1") {
         return { buy: 1, free: 1 };
     }
@@ -54,14 +59,7 @@ export const pickBuyXGetYOffer = (product) => {
         ...offers,
     ].filter(Boolean);
 
-    return (
-        candidates.find((offer) => isBuyXGetYOfferType(offer?.offerType)) ||
-        candidates.find((offer) => {
-            const ratio = resolveOfferRatio(offer);
-            return ratio.buy > 0 && ratio.free > 0;
-        }) ||
-        null
-    );
+    return candidates.find((offer) => isBuyXGetYOfferType(offer?.offerType)) || null;
 };
 
 /**
