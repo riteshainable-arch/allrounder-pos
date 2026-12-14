@@ -16,7 +16,12 @@ import LogoutIcon from "@mui/icons-material/Logout";
 import { Menubar, MenuPopup, MenuPortal, MenuPositioner, MenuRoot, MenuSeparator, MenuItem, MenuTrigger } from "../../../../kit/components/KitMenuGroupLabel/KitMenuGroupLabel";
 import KitTextField from "../../../../kit/components/KitTextField/KitTextField";
 import storage from "../../../../kit/hooks/data/services/storage";
-import { syncChangedProducts, uploadInvoiceToServer } from "../../../../kit/utils/syncOperations";
+import {
+    syncChangedProducts,
+    uploadInvoiceToServer,
+    setPosBillingLock,
+    isPosBillUiBusy,
+} from "../../../../kit/utils/syncOperations";
 import { Controller, useForm } from "react-hook-form";
 import { yupResolver } from "@hookform/resolvers/yup";
 import * as yup from "yup";
@@ -2339,6 +2344,9 @@ export default function Dashboard() {
                         const isSchemeRow =
                             Boolean(item.isBillingSchemeItem) ||
                             (Boolean(item.schemeAdds) && Number(item.schemeBaseQty || 0) <= 0);
+                        const isWheelRow = Boolean(item.isWheelItem);
+                        const isLoyaltyRow = Boolean(item.isLoyaltyReward);
+                        const isProductOfferFree = Boolean(item.isOfferItem) && !isSchemeRow && !isWheelRow && !isLoyaltyRow;
                         const originalUnit = roundToDecimals(
                             item.originalSalePrice ?? item.latestSalePrice ?? item.salePrice ?? item.price ?? 0
                         );
@@ -2361,7 +2369,11 @@ export default function Dashboard() {
                             inventoryPriceLayerId: item.inventoryPriceLayerId,
                             isReturnBill: false,
                             isOfferFreeItem: Boolean(
-                                item.isOfferItem || item.isOfferFreeItem || (isSchemeRow && effectiveSalePrice <= 0)
+                                item.isOfferItem ||
+                                    item.isOfferFreeItem ||
+                                    isLoyaltyRow ||
+                                    (isSchemeRow && effectiveSalePrice <= 0) ||
+                                    (isWheelRow && effectiveSalePrice <= 0)
                             ),
                             ...(isSchemeRow
                                 ? {
@@ -2373,7 +2385,32 @@ export default function Dashboard() {
                                           Math.max(0, (originalUnit - effectiveSalePrice) * rowQty)
                                       ),
                                   }
-                                : {}),
+                                : isWheelRow
+                                  ? {
+                                      offerName: item.wheelTicketNo
+                                          ? `Wheel Ticket ${item.wheelTicketNo}`
+                                          : "Wheel Ticket",
+                                      offerAppliedType: "WHEEL",
+                                      offerDiscountAmount:
+                                          effectiveSalePrice <= 0
+                                              ? roundToDecimals(originalUnit * rowQty)
+                                              : roundToDecimals(
+                                                    Math.max(0, (originalUnit - effectiveSalePrice) * rowQty)
+                                                ),
+                                  }
+                                : isLoyaltyRow
+                                  ? {
+                                      offerName: "Loyalty Reward",
+                                      offerAppliedType: "LOYALTY_REWARD",
+                                      offerDiscountAmount: roundToDecimals(originalUnit * rowQty),
+                                  }
+                                : isProductOfferFree
+                                  ? {
+                                      offerName: item.offers?.[0]?.offerName || "Buy X Get Y",
+                                      offerAppliedType: "BUY_X_GET_Y",
+                                      offerDiscountAmount: 0,
+                                  }
+                                  : {}),
                         };
                     }),
             };
@@ -2978,6 +3015,85 @@ export default function Dashboard() {
         loadProducts("");
         loadStores();
     }, []);
+
+    // Tell background product sync when the open bill must not be interrupted.
+    useEffect(() => {
+        setPosBillingLock({
+            saving: isSavingBillLoading,
+            confirming: showBillConfirmation,
+            searching: Boolean(String(productSearchInput || "").trim()),
+            priceLayerModal: isPriceLayerModalOpen,
+            paymentModal: showPaymentModal,
+            offerModal:
+                offerChoiceOpen ||
+                comboOfferOpen ||
+                focOfferOpen ||
+                showWheelTicket ||
+                showRewardModal,
+        });
+        return () => {
+            setPosBillingLock({
+                saving: false,
+                confirming: false,
+                searching: false,
+                priceLayerModal: false,
+                paymentModal: false,
+                offerModal: false,
+            });
+        };
+    }, [
+        isSavingBillLoading,
+        showBillConfirmation,
+        productSearchInput,
+        isPriceLayerModalOpen,
+        showPaymentModal,
+        offerChoiceOpen,
+        comboOfferOpen,
+        focOfferOpen,
+        showWheelTicket,
+        showRewardModal,
+    ]);
+
+    useEffect(() => {
+        const refreshProductListQuietly = () => {
+            // Keep current search results while cashier is typing / picking MRP / paying.
+            if (isPosBillUiBusy() || String(productSearchInputRef.current || "").trim()) {
+                window.__posProductsRefreshPending = true;
+                return;
+            }
+            window.__posProductsRefreshPending = false;
+            loadProducts("").catch(() => {});
+        };
+
+        const onProductsUpdated = () => {
+            refreshProductListQuietly();
+        };
+        window.addEventListener("pos-products-updated", onProductsUpdated);
+        return () => window.removeEventListener("pos-products-updated", onProductsUpdated);
+    }, []);
+
+    // After payment / search / modal closes, apply any product sync that waited in the background.
+    useEffect(() => {
+        if (isPosBillUiBusy() || String(productSearchInput || "").trim()) return undefined;
+        if (!window.__posProductsRefreshPending) return undefined;
+        const timer = window.setTimeout(() => {
+            if (isPosBillUiBusy() || String(productSearchInputRef.current || "").trim()) return;
+            window.__posProductsRefreshPending = false;
+            loadProducts("").catch(() => {});
+        }, 300);
+        return () => window.clearTimeout(timer);
+    }, [
+        isSavingBillLoading,
+        showBillConfirmation,
+        productSearchInput,
+        isPriceLayerModalOpen,
+        showPaymentModal,
+        offerChoiceOpen,
+        comboOfferOpen,
+        focOfferOpen,
+        showWheelTicket,
+        showRewardModal,
+    ]);
 
     useEffect(() => {
         if (!lastOrderNumber || !userData?.userId) return;

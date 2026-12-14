@@ -15,6 +15,7 @@ import {
     syncCustomers,
     PRICE_CHECK_INTERVAL_MS,
     SYNC_INTERVAL_MS,
+    isPosBillUiBusy,
 } from "../utils/syncOperations";
 
 const AutoSyncContext = createContext({
@@ -44,13 +45,20 @@ export default function AutoSyncProvider({ children }) {
         isRunningRef.current = true;
         try {
             const hasProductStamp = Boolean(window.localStorage.getItem("posProductsSyncedAt"));
-            await Promise.all([
+            const [, productResult] = await Promise.all([
                 syncStores({ storeId: DEFAULT_STORE_ID }),
                 hasProductStamp
                     ? syncChangedProducts({ storeId: DEFAULT_STORE_ID })
                     : syncProducts({ storeId: DEFAULT_STORE_ID, useChunks: true }),
                 syncCustomers(),
             ]);
+            if (productResult?.changed || productResult?.full || (productResult?.total > 0 && !hasProductStamp)) {
+                window.dispatchEvent(
+                    new CustomEvent("pos-products-updated", {
+                        detail: { total: productResult?.total || 0, source: "login-sync" },
+                    })
+                );
+            }
         } catch (error) {
             console.error("Login master-data sync failed:", error);
         } finally {
@@ -90,7 +98,17 @@ export default function AutoSyncProvider({ children }) {
 
         priceCheckRef.current = true;
         try {
-            await syncChangedProducts({ storeId: DEFAULT_STORE_ID });
+            const result = await syncChangedProducts({ storeId: DEFAULT_STORE_ID });
+            // DB may have updated in background; refresh search list only when cashier is idle.
+            if (result?.changed && !isPosBillUiBusy()) {
+                window.dispatchEvent(
+                    new CustomEvent("pos-products-updated", {
+                        detail: { total: result.total || 0, source: "auto-sync" },
+                    })
+                );
+            } else if (result?.changed && isPosBillUiBusy()) {
+                window.__posProductsRefreshPending = true;
+            }
         } catch (error) {
             console.error("Price check failed:", error);
         } finally {

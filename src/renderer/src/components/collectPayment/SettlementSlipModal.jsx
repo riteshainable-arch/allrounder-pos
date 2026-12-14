@@ -28,26 +28,31 @@ const formatDate = (value, pattern) => {
 const Dashed = () => <div className="my-1.5 border-t border-dashed border-black" />;
 
 const Line = ({ label, value }) => (
-    <div className="grid grid-cols-[46%_54%]">
-        <span>{label}</span>
-        <span>: {value}</span>
+    <div className="grid grid-cols-[42%_58%] gap-1">
+        <span className="truncate">{label}</span>
+        <span className="min-w-0 break-all">: {value}</span>
     </div>
 );
 
 // Label on the left, amount right-aligned (used for all money lines of the slip).
 const AmtLine = ({ label, value, className = "" }) => (
-    <div className={`flex justify-between gap-2 ${className}`}>
-        <span>{label}</span>
-        <span className="text-right">{value}</span>
+    <div className={`flex justify-between gap-1 ${className}`}>
+        <span className="min-w-0 shrink truncate pr-1">{label}</span>
+        <span className="shrink-0 text-right tabular-nums">{value}</span>
     </div>
 );
 
 const DenominationDetails = ({ title, denominations }) => {
     const rows = denominationRows(denominations);
     return (
-        <div className="mt-1.5">
+        <div className="mt-1">
             <div>{title}</div>
-            <table className="mt-1 w-full">
+            <table className="mt-0.5 w-full table-fixed border-collapse text-[9px]">
+                <colgroup>
+                    <col style={{ width: "34%" }} />
+                    <col style={{ width: "28%" }} />
+                    <col style={{ width: "38%" }} />
+                </colgroup>
                 <thead>
                     <tr>
                         <th className="text-left font-normal">DENO</th>
@@ -58,9 +63,9 @@ const DenominationDetails = ({ title, denominations }) => {
                 <tbody>
                     {rows.map((row) => (
                         <tr key={`${title}-${row.denomination}`}>
-                            <td>{amount(row.denomination)}</td>
-                            <td className="text-right">{amount(row.count)}</td>
-                            <td className="text-right">{amount(row.value)}</td>
+                            <td className="pr-1">{amount(row.denomination)}</td>
+                            <td className="text-right tabular-nums">{amount(row.count)}</td>
+                            <td className="text-right tabular-nums">{amount(row.value)}</td>
                         </tr>
                     ))}
                     {!rows.length && (
@@ -259,16 +264,18 @@ export default function SettlementSlipModal({ isOpen, onClose, slip, store }) {
             slotProps={{ paper: { sx: { width: 940, maxWidth: "96vw" } } }}
         >
             <DialogContent className="p-0!">
-                <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-3 p-3 print:block print:p-0">
-                    <DayEndSummaryPanel slip={slip} s={s} />
+                <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-3 p-3 print:block print:gap-0 print:p-0">
+                    <div className="print:hidden">
+                        <DayEndSummaryPanel slip={slip} s={s} />
+                    </div>
                     <div className="max-h-[82vh] overflow-y-auto rounded-lg border border-slate-200 print:max-h-none print:overflow-visible print:border-0">
                         <div
                             id="settlement-slip-section"
-                            className="mx-auto w-[76mm] bg-white px-2 py-2 font-mono text-[11px] leading-[1.35] uppercase text-black"
+                            className="mx-auto w-[72mm] max-w-[72mm] box-border bg-white px-1 py-1 font-mono text-[10px] leading-[1.25] uppercase text-black"
                             style={{ page: "day-bill" }}
                         >
                             <div className="flex flex-col items-center text-center">
-                                <img src={Logo} alt="logo" className="w-24" />
+                                <img src={Logo} alt="logo" className="w-16" />
                             </div>
                             <Dashed />
                             <div className="text-center">
@@ -302,11 +309,11 @@ export default function SettlementSlipModal({ isOpen, onClose, slip, store }) {
                             <AmtLine label="CASH AFTER SRC" value={amount(s.cashSale - s.saleReturn)} />
                             <AmtLine label="SRN ADJUSTED" value={amount(s.srnAdjustment)} />
                             <Dashed />
-                            <AmtLine label="TOTAL ORDER" value={s.totalBills} className="my-1 text-[15px] font-bold" />
+                            <AmtLine label="TOTAL ORDER" value={s.totalBills} className="my-0.5 text-[12px] font-bold" />
                             <AmtLine
                                 label="NET TOTAL AMOUNT"
                                 value={amount(s.totalAmount)}
-                                className="my-1 text-[15px] font-bold"
+                                className="my-0.5 text-[12px] font-bold"
                             />
                             <Dashed />
                             <AmtLine label="OPENING CASH" value={amount(s.openingCash)} />
@@ -317,7 +324,7 @@ export default function SettlementSlipModal({ isOpen, onClose, slip, store }) {
                             <Dashed />
                             <AmtLine label="COUNTER SUMMARY" value={amount(s.counterCash)} />
                             <AmtLine label="SUBMITTED SUMMARY" value={amount(s.submittedCash)} />
-                            <div className="mt-1 text-[13px] font-bold">
+                            <div className="mt-1 text-[11px] font-bold">
                                 <AmtLine label="SHORTAGE" value={amount(s.shortage)} />
                                 <AmtLine label="EXCESS" value={amount(s.excess)} />
                             </div>

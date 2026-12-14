@@ -792,46 +792,48 @@ const KOTPrintModal = ({ isOpen, onClose, selectedItems: selectedItemsProp, auto
                                     // Printed on its own, right after the bill (separate print job = separate slip).
                                     <div
                                         id="wheel-ticket-section"
-                                        className="mx-auto flex w-fit flex-col items-center gap-1 border-t border-dashed border-third-500 pb-8 pt-2 text-center text-[13px] text-third-800"
+                                        className="mx-auto flex w-fit flex-col items-center gap-0.5 border-t border-dashed border-third-500 pb-2 pt-1 text-center text-[11px] leading-tight text-third-800"
                                         style={{ page: "kot-thermal" }}
                                     >
-                                        <img src={Logo} alt="logo" className="w-24" />
-                                        <div className="w-full border-y border-third-500 py-1 text-base font-bold tracking-wide">
+                                        <img src={Logo} alt="logo" className="w-14" />
+                                        <div className="w-full border-y border-third-500 py-0.5 text-[12px] font-bold tracking-wide">
                                             WHEEL TICKET
                                         </div>
-                                        <div className="text-[11px] font-bold">TICKET NO</div>
-                                        <div className="text-2xl font-extrabold tracking-wider">{wheelTicket.ticketNo}</div>
-                                        <div className="w-full border-t border-dashed border-third-500 pt-1 text-xs">
-                                            <div className="flex justify-between">
+                                        <div className="text-[9px] font-bold leading-none">TICKET NO</div>
+                                        <div className="text-base font-extrabold tracking-wide leading-tight">
+                                            {wheelTicket.ticketNo}
+                                        </div>
+                                        <div className="w-full border-t border-dashed border-third-500 pt-0.5 text-[10px] leading-snug">
+                                            <div className="flex justify-between gap-2">
                                                 <span>Bill No</span>
                                                 <span className="font-bold">{wheelTicket.invoiceNo}</span>
                                             </div>
-                                            <div className="flex justify-between">
+                                            <div className="flex justify-between gap-2">
                                                 <span>Customer</span>
                                                 <span className="font-bold">{wheelTicket.customerPhone}</span>
                                             </div>
                                             {wheelTicket.customerName && (
-                                                <div className="flex justify-between">
+                                                <div className="flex justify-between gap-2">
                                                     <span>Name</span>
                                                     <span className="font-bold">
                                                         {initialLettersCapitalize(wheelTicket.customerName)}
                                                     </span>
                                                 </div>
                                             )}
-                                            <div className="flex justify-between">
+                                            <div className="flex justify-between gap-2">
                                                 <span>Bill Amount</span>
                                                 <span className="font-bold">{priceFormat(wheelTicket.billAmount)}</span>
                                             </div>
                                         </div>
-                                        <div className="w-full border-y border-third-500 py-1 text-sm font-bold">
+                                        <div className="w-full border-y border-third-500 py-0.5 text-[11px] font-bold leading-tight">
                                             VALID ONLY ON {format(new Date(`${wheelTicket.validOn}T00:00:00`), "dd MMM yyyy").toUpperCase()}
                                         </div>
-                                        <div className="text-[11px] font-bold">
+                                        <div className="text-[9px] font-bold leading-tight">
                                             SHOW THIS TICKET AT THE SPIN COUNTER TO PLAY THE WHEEL
                                         </div>
-                                        <div className="text-[10px]">Not valid after the date above. Non-transferable.</div>
-                                        <div className="mb-2 flex w-full items-center! justify-center">
-                                            <QRCode value={wheelTicket.ticketNo} size={80} />
+                                        <div className="text-[8px] leading-tight">Not valid after the date above. Non-transferable.</div>
+                                        <div className="flex w-full items-center! justify-center pt-0.5">
+                                            <QRCode value={wheelTicket.ticketNo} size={56} />
                                         </div>
                                     </div>
                                 )}

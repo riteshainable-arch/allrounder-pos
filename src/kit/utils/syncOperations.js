@@ -8,17 +8,63 @@ import { filterBillsForCashier } from "./cashierBills";
 export const SYNC_INTERVAL_MS = 30 * 60 * 1000;
 const PRODUCT_SYNC_AT_KEY = "posProductsSyncedAt";
 
-/** Minutes between POS product delta syncs (Price Manager / Busy MRP). Default 4 if env not set. */
-const PRODUCT_SYNC_INTERVAL_MINUTES = (() => {
-    const raw = Number(
-        (typeof import.meta !== "undefined" && import.meta.env?.VITE_PRODUCT_SYNC_INTERVAL_MINUTES) ||
-            process.env.VITE_PRODUCT_SYNC_INTERVAL_MINUTES ||
-            4
+/**
+ * Seconds between POS product delta syncs (Price Manager / Busy MRP).
+ * Prefer VITE_PRODUCT_SYNC_INTERVAL_SECONDS; fall back to minutes env for older builds.
+ * Default: 10 seconds.
+ */
+const PRODUCT_SYNC_INTERVAL_SECONDS = (() => {
+    const secondsRaw = Number(
+        (typeof import.meta !== "undefined" && import.meta.env?.VITE_PRODUCT_SYNC_INTERVAL_SECONDS) ||
+            process.env.VITE_PRODUCT_SYNC_INTERVAL_SECONDS
     );
-    if (!Number.isFinite(raw) || raw <= 0) return 4;
-    return Math.min(60, Math.max(0.25, raw));
+    if (Number.isFinite(secondsRaw) && secondsRaw > 0) {
+        return Math.min(3600, Math.max(5, secondsRaw));
+    }
+    const minutesRaw = Number(
+        (typeof import.meta !== "undefined" && import.meta.env?.VITE_PRODUCT_SYNC_INTERVAL_MINUTES) ||
+            process.env.VITE_PRODUCT_SYNC_INTERVAL_MINUTES
+    );
+    if (Number.isFinite(minutesRaw) && minutesRaw > 0) {
+        return Math.min(3600, Math.max(5, Math.round(minutesRaw * 60)));
+    }
+    return 10;
 })();
-export const PRICE_CHECK_INTERVAL_MS = Math.round(PRODUCT_SYNC_INTERVAL_MINUTES * 60 * 1000);
+export const PRICE_CHECK_INTERVAL_MS = Math.round(PRODUCT_SYNC_INTERVAL_SECONDS * 1000);
+
+/** Dashboard sets this while a bill is mid-flow so background product sync does not fight SQLite / UI. */
+const POS_BILLING_LOCK_KEY = "__posBillingLock";
+
+export const setPosBillingLock = (partial = {}) => {
+    if (typeof window === "undefined") return;
+    const prev = window[POS_BILLING_LOCK_KEY] || {};
+    window[POS_BILLING_LOCK_KEY] = { ...prev, ...partial };
+};
+
+export const getPosBillingLock = () => {
+    if (typeof window === "undefined") return {};
+    return window[POS_BILLING_LOCK_KEY] || {};
+};
+
+/** True while saving / confirming a bill — product DB writes should wait. */
+export const isPosBillWriteBusy = () => {
+    const lock = getPosBillingLock();
+    return Boolean(lock.saving || lock.confirming);
+};
+
+/** True while cashier is mid-search / MRP pick / payment — skip list refresh only. */
+export const isPosBillUiBusy = () => {
+    const lock = getPosBillingLock();
+    return Boolean(
+        lock.saving ||
+            lock.confirming ||
+            lock.searching ||
+            lock.priceLayerModal ||
+            lock.paymentModal ||
+            lock.offerModal
+    );
+};
+
 export const DEFAULT_STORE_ID = 1;
 export const DEFAULT_LIMIT = 20;
 export const INITIAL_SYNC_STEPS = 2;
@@ -168,12 +214,19 @@ export const syncProducts = async ({
 
     return {
         total: productResult.total ?? total,
+        full: true,
+        changed: true,
         message: `Products: ${productResult.total ?? total}`,
     };
 };
 
 /** Asks the server for the newest stock/price time. Downloads products only when that time is newer than the last sync. */
 export const syncChangedProducts = async ({ storeId = DEFAULT_STORE_ID } = {}) => {
+    // Never contend with bill save / confirmation writes on the same SQLite DB.
+    if (isPosBillWriteBusy()) {
+        return { total: 0, full: false, changed: false, deferred: true };
+    }
+
     const since = window.localStorage.getItem(PRODUCT_SYNC_AT_KEY);
     if (!since) return { total: 0, full: false, changed: false };
 
@@ -187,6 +240,11 @@ export const syncChangedProducts = async ({ storeId = DEFAULT_STORE_ID } = {}) =
         return { total: 0, changed: false };
     }
 
+    // Re-check after network: cashier may have started saving while stamp was fetched.
+    if (isPosBillWriteBusy()) {
+        return { total: 0, full: false, changed: false, deferred: true };
+    }
+
     const productResponse = await getAllProductsForSync({
         storeId,
         page: 1,
@@ -195,6 +253,9 @@ export const syncChangedProducts = async ({ storeId = DEFAULT_STORE_ID } = {}) =
     });
     const products = productResponse.data?.products || [];
     if (products.length && window.api?.saveProductsChunk) {
+        if (isPosBillWriteBusy()) {
+            return { total: 0, full: false, changed: false, deferred: true };
+        }
         await window.api.saveProductsChunk({
             productsJson: JSON.stringify(products),
             clearFirst: false,

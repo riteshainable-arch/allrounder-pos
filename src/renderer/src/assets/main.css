@@ -269,24 +269,35 @@ ul:not([class]) {
 
     #day-bill-slip-section,
     #settlement-slip-section {
-        position: relative;
-        width: 80mm;
-        margin: 0;
+        position: absolute !important;
+        left: 2mm !important;
+        top: 0 !important;
+        width: 72mm !important;
+        max-width: 72mm !important;
+        margin: 0 !important;
+        padding: 1mm !important;
+        box-sizing: border-box !important;
         background: white;
-        font-size: 11px;
+        font-size: 10px;
         line-height: 1.2;
         page-break-inside: avoid;
         break-inside: avoid;
+        overflow: hidden !important;
     }
 
-    #day-bill-slip-section {
-        position: absolute !important;
-        left: 5mm !important;
-        top: 0 !important;
-        width: 70mm !important;
+    .MuiDialog-paper:has(#settlement-slip-section) {
         margin: 0 !important;
-        padding: 2mm 1mm !important;
-        box-sizing: border-box;
+        padding: 0 !important;
+        width: auto !important;
+        max-width: none !important;
+        box-shadow: none !important;
+        background: transparent !important;
+    }
+
+    #settlement-slip-section table {
+        width: 100% !important;
+        max-width: 100% !important;
+        table-layout: fixed !important;
     }
 
     #invoice-section table {
