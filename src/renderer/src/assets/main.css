@@ -112,12 +112,22 @@ ul:not([class]) {
 
     #advance-slip-section,
     #srn-slip-section,
-    #day-bill-slip-section,
-    #settlement-slip-section {
+    #day-bill-slip-section {
         position: absolute;
         left: 0;
         top: 0;
         width: 100%;
+    }
+
+    #settlement-slip-section {
+        position: absolute;
+        left: 0;
+        top: 0;
+        width: 76mm;
+        max-width: 76mm;
+        margin: 0;
+        padding: 0 1mm;
+        box-sizing: border-box;
     }
 
     @page {
@@ -267,8 +277,7 @@ ul:not([class]) {
         break-inside: avoid;
     }
 
-    #day-bill-slip-section,
-    #settlement-slip-section {
+    #day-bill-slip-section {
         position: absolute !important;
         left: 2mm !important;
         top: 0 !important;
@@ -285,13 +294,71 @@ ul:not([class]) {
         overflow: hidden !important;
     }
 
-    .MuiDialog-paper:has(#settlement-slip-section) {
+    /* Day-end settlement: wide on-screen dialog must collapse to thermal width or
+       the slip shifts right and amounts clip on 80mm paper. */
+    .MuiDialog-root:has(#settlement-slip-section),
+    .MuiDialog-container:has(#settlement-slip-section) {
+        display: block !important;
+        position: fixed !important;
+        inset: 0 !important;
         margin: 0 !important;
         padding: 0 !important;
-        width: auto !important;
-        max-width: none !important;
+        transform: none !important;
+        overflow: visible !important;
+    }
+
+    .MuiDialog-paper:has(#settlement-slip-section) {
+        position: fixed !important;
+        left: 0 !important;
+        top: 0 !important;
+        margin: 0 !important;
+        padding: 0 !important;
+        transform: none !important;
+        width: 80mm !important;
+        max-width: 80mm !important;
+        min-width: 0 !important;
         box-shadow: none !important;
-        background: transparent !important;
+        background: white !important;
+        overflow: visible !important;
+    }
+
+    .MuiDialog-paper:has(#settlement-slip-section) .MuiDialogContent-root {
+        margin: 0 !important;
+        padding: 0 !important;
+        overflow: visible !important;
+    }
+
+    .MuiDialog-paper:has(#settlement-slip-section) .settlement-slip-screen-only {
+        display: none !important;
+    }
+
+    .MuiDialog-paper:has(#settlement-slip-section) .settlement-slip-print-wrap {
+        display: block !important;
+        margin: 0 !important;
+        padding: 0 !important;
+        max-height: none !important;
+        overflow: visible !important;
+        border: 0 !important;
+        border-radius: 0 !important;
+        width: 80mm !important;
+        max-width: 80mm !important;
+    }
+
+    #settlement-slip-section {
+        position: absolute !important;
+        left: 0 !important;
+        top: 0 !important;
+        width: 76mm !important;
+        max-width: 76mm !important;
+        margin: 0 !important;
+        padding: 0 1mm !important;
+        box-sizing: border-box !important;
+        background: white;
+        font-size: 10px;
+        line-height: 1.2;
+        page-break-inside: avoid;
+        break-inside: avoid;
+        overflow: hidden !important;
     }
 
     #settlement-slip-section table {

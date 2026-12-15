@@ -265,13 +265,13 @@ export default function SettlementSlipModal({ isOpen, onClose, slip, store }) {
         >
             <DialogContent className="p-0!">
                 <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-3 p-3 print:block print:gap-0 print:p-0">
-                    <div className="print:hidden">
+                    <div className="settlement-slip-screen-only print:hidden">
                         <DayEndSummaryPanel slip={slip} s={s} />
                     </div>
-                    <div className="max-h-[82vh] overflow-y-auto rounded-lg border border-slate-200 print:max-h-none print:overflow-visible print:border-0">
+                    <div className="settlement-slip-print-wrap max-h-[82vh] overflow-y-auto rounded-lg border border-slate-200 print:max-h-none print:overflow-visible print:border-0 print:m-0 print:p-0 print:w-[80mm]">
                         <div
                             id="settlement-slip-section"
-                            className="mx-auto w-[72mm] max-w-[72mm] box-border bg-white px-1 py-1 font-mono text-[10px] leading-[1.25] uppercase text-black"
+                            className="mx-auto w-[72mm] max-w-[72mm] box-border bg-white px-1 py-1 font-mono text-[10px] leading-[1.25] uppercase text-black print:mx-0 print:w-[76mm] print:max-w-[76mm] print:px-0"
                             style={{ page: "day-bill" }}
                         >
                             <div className="flex flex-col items-center text-center">
@@ -355,7 +355,7 @@ export default function SettlementSlipModal({ isOpen, onClose, slip, store }) {
                         </div>
                     </div>
 
-                    <div className="col-span-2 flex justify-end gap-3 border-t pt-3 print:hidden">
+                    <div className="settlement-slip-screen-only col-span-2 flex justify-end gap-3 border-t pt-3 print:hidden">
                         <KitButton className="w-auto" variant="outlined" size="small" onClick={onClose}>
                             Close
                         </KitButton>
@@ -364,8 +364,8 @@ export default function SettlementSlipModal({ isOpen, onClose, slip, store }) {
                             variant="contained"
                             size="small"
                             isLoading={isPrinting}
-                            disabled={isDayEndListLoading}
                             onClick={handlePrint}
+                            disabled={isDayEndListLoading}
                         >
                             Print Summary (Enter)
                         </KitButton>

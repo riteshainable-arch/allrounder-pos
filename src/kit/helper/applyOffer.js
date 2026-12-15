@@ -17,23 +17,33 @@ export const applyBuyXGetY = (cart, row, quantity, options = {}) => {
         ? getOfferDistributionFromPaid(quantity, offer)
         : getOfferDistribution(quantity, offer);
     const { buy, free } = resolveOfferRatio(offer);
-    const mrp = Number(row.latestMRP);
-    const sale = Number(row.price);
-    // Paid groups that have already earned free items
+    const mrp = Number(row.latestMRP ?? row.mrp);
+    const sale = Number(row.price ?? row.latestSalePrice ?? row.salePrice);
+    const withoutOfferPrice =
+        Number(row.withoutOfferPrice ?? row.bkdAmount ?? (sale > 0 ? sale : mrp)) || 0;
+    // Paid groups that have already earned free items are billed at MRP (offer is MRP-based 1+1).
     const mrpPaidQty =
-        buy > 0 && free > 0
+        buy > 0 && free > 0 && freeQty > 0
             ? buy === 1
                 ? Math.min(paidQty, Math.ceil(freeQty / free))
                 : Math.floor(freeQty / free) * buy
             : 0;
-    // Remaining paid items
-    const salePaidQty = paidQty - mrpPaidQty;
+    // Remaining paid items stay on normal sale price
+    const salePaidQty = Math.max(0, paidQty - mrpPaidQty);
     const totalPrice = mrpPaidQty * mrp + salePaidQty * sale;
+    // Unit stored on the row / sent to CRM+Busy (must match POS Pay Amount, not stale sale).
+    const unitPrice = paidQty > 0 ? totalPrice / paidQty : sale;
 
     const paidRow = {
         ...row,
         quantity: paidQty,
         totalPrice,
+        price: unitPrice,
+        salePrice: unitPrice,
+        latestSalePrice: unitPrice,
+        withoutOfferPrice,
+        originalSalePrice: withoutOfferPrice,
+        bkdAmount: withoutOfferPrice,
         isOfferItem: false,
     };
 
@@ -44,6 +54,9 @@ export const applyBuyXGetY = (cart, row, quantity, options = {}) => {
         price: 0,
         salePrice: 0,
         latestSalePrice: 0,
+        totalPrice: 0,
+        withoutOfferPrice: mrp > 0 ? mrp : withoutOfferPrice,
+        originalSalePrice: mrp > 0 ? mrp : withoutOfferPrice,
         isOfferItem: true,
         offerForId: row.id,
     };

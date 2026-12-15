@@ -581,18 +581,33 @@ export default function Dashboard() {
     const claimWheelRow = (row, ticketNo, unitPrice = null) => {
         const priced = unitPrice != null && Number.isFinite(Number(unitPrice));
         const price = priced ? roundToDecimals(Math.max(0, Number(unitPrice))) : null;
+        // Keep pre-wheel selling price for Busy DIS% (100% free prize still needs original rate).
+        const originalSale = roundToDecimals(
+            Number(
+                row.withoutOfferPrice ??
+                    row.originalSalePrice ??
+                    row.bkdAmount ??
+                    (Number(row.latestSalePrice) > 0 ? row.latestSalePrice : null) ??
+                    (Number(row.salePrice) > 0 ? row.salePrice : null) ??
+                    (Number(row.price) > 0 ? row.price : null) ??
+                    row.latestMRP ??
+                    row.mrp ??
+                    0
+            ) || 0
+        );
         return {
             ...row,
             quantity: 1,
             isWheelItem: true,
             wheelTicketNo: ticketNo || row.wheelTicketNo || "",
+            withoutOfferPrice: originalSale > 0 ? originalSale : row.withoutOfferPrice,
+            originalSalePrice: originalSale > 0 ? originalSale : row.originalSalePrice,
             ...(priced
                 ? {
                       price,
                       salePrice: price,
                       latestSalePrice: price,
                       totalPrice: price,
-                      withoutOfferPrice: row.withoutOfferPrice ?? row.latestSalePrice ?? row.salePrice ?? row.price,
                   }
                 : {}),
         };
@@ -2322,44 +2337,116 @@ export default function Dashboard() {
                     : null,
                 // Item offers: the evaluated lines carry the offer price + offer tags, so the invoice total
                 // matches what was collected and the discount shows in the scheme reports.
-                saleItems: Array.isArray(paymentData.schemeCartItems)
-                    ? paymentData.schemeCartItems.map(
-                          ({ id: _cartLineId, excludeFromItemScheme: _exclude, ...line }) => {
-                              const parsedOfferId = Number(line.offerId);
-                              return {
-                                  ...line,
-                                  offerId:
-                                      Number.isInteger(parsedOfferId) && parsedOfferId > 0
-                                          ? parsedOfferId
-                                          : null,
-                                  qty: Number(line.qty ?? line.quantity),
-                                  mrp: roundToDecimals(line.mrp ?? 0),
-                                  salePrice: roundToDecimals(line.salePrice ?? 0),
-                                  isReturnBill: false,
-                                  isOfferFreeItem: Boolean(line.isOfferFreeItem),
-                              };
-                          }
-                      )
-                    : cartRows.map((item) => {
+                saleItems: (() => {
+                    const wheelMetaFor = (itemCode, lineId) => {
+                        const code = String(itemCode || "").trim().toLowerCase();
+                        return cartRows.find(
+                            (row) =>
+                                row.isWheelItem &&
+                                (String(row.id) === String(lineId) ||
+                                    String(row.itemCode ?? row.productCode ?? "")
+                                        .trim()
+                                        .toLowerCase() === code)
+                        );
+                    };
+                    const originalUnitOf = (item) =>
+                        roundToDecimals(
+                            Number(
+                                item.originalSalePrice ??
+                                    item.withoutOfferPrice ??
+                                    item.bkdAmount ??
+                                    (Number(item.latestSalePrice) > 0 ? item.latestSalePrice : null) ??
+                                    (Number(item.salePrice) > 0 ? item.salePrice : null) ??
+                                    (Number(item.price) > 0 ? item.price : null) ??
+                                    item.latestMRP ??
+                                    item.mrp ??
+                                    0
+                            ) || 0
+                        );
+
+                    if (Array.isArray(paymentData.schemeCartItems)) {
+                        return paymentData.schemeCartItems.map(
+                            ({ id: cartLineId, excludeFromItemScheme: _exclude, ...line }) => {
+                                const parsedOfferId = Number(line.offerId);
+                                const wheelRow = wheelMetaFor(line.itemCode, cartLineId);
+                                const isWheelRow = Boolean(wheelRow);
+                                const effectiveSalePrice = roundToDecimals(line.salePrice ?? 0);
+                                const originalUnit = isWheelRow
+                                    ? originalUnitOf(wheelRow) || originalUnitOf(line)
+                                    : originalUnitOf(line);
+                                const rowQty = Number(line.qty ?? line.quantity ?? 0);
+                                return {
+                                    ...line,
+                                    offerId:
+                                        Number.isInteger(parsedOfferId) && parsedOfferId > 0
+                                            ? parsedOfferId
+                                            : null,
+                                    qty: rowQty,
+                                    mrp: roundToDecimals(line.mrp ?? wheelRow?.latestMRP ?? wheelRow?.mrp ?? 0),
+                                    salePrice: effectiveSalePrice,
+                                    isReturnBill: false,
+                                    isOfferFreeItem: Boolean(
+                                        line.isOfferFreeItem || (isWheelRow && effectiveSalePrice <= 0)
+                                    ),
+                                    ...(isWheelRow
+                                        ? {
+                                              offerName: (wheelRow.wheelTicketNo || paymentData.wheelTicketNo)
+                                                  ? `Wheel Ticket ${wheelRow.wheelTicketNo || paymentData.wheelTicketNo}`
+                                                  : "Wheel Ticket",
+                                              offerAppliedType: "WHEEL",
+                                              offerDiscountAmount: roundToDecimals(
+                                                  Math.max(0, (originalUnit - effectiveSalePrice) * rowQty) ||
+                                                      (effectiveSalePrice <= 0 ? originalUnit * rowQty : 0)
+                                              ),
+                                          }
+                                        : {}),
+                                };
+                            }
+                        );
+                    }
+
+                    return cartRows.map((item) => {
                         const isSchemeRow =
                             Boolean(item.isBillingSchemeItem) ||
                             (Boolean(item.schemeAdds) && Number(item.schemeBaseQty || 0) <= 0);
                         const isWheelRow = Boolean(item.isWheelItem);
                         const isLoyaltyRow = Boolean(item.isLoyaltyReward);
-                        const isProductOfferFree = Boolean(item.isOfferItem) && !isSchemeRow && !isWheelRow && !isLoyaltyRow;
-                        const originalUnit = roundToDecimals(
-                            item.originalSalePrice ?? item.latestSalePrice ?? item.salePrice ?? item.price ?? 0
-                        );
+                        const isProductOfferFree =
+                            Boolean(item.isOfferItem) && !isSchemeRow && !isWheelRow && !isLoyaltyRow;
+                        const hasBxgyFreeSibling =
+                            !isProductOfferFree &&
+                            cartRows.some(
+                                (row) =>
+                                    row.isOfferItem &&
+                                    String(row.offerForId) === String(item.id)
+                            );
+                        const originalUnit = originalUnitOf(item);
+                        const qty = Number(item.quantity || 0);
+                        // BXGY paid unit must match POS Pay Amount (totalPrice / qty = MRP when offer applied).
+                        const fromTotalPrice =
+                            !isSchemeRow &&
+                            qty > 0 &&
+                            Number.isFinite(Number(item.totalPrice)) &&
+                            Number(item.totalPrice) > 0
+                                ? Number(item.totalPrice) / qty
+                                : null;
                         const effectiveSalePrice = isSchemeRow
                             ? roundToDecimals(item.schemeUnitPrice ?? 0)
-                            : roundToDecimals(item?.latestSalePrice ?? item?.salePrice ?? item?.price ?? 0);
-                        const rowQty = Number(item.quantity || 0);
+                            : roundToDecimals(
+                                  fromTotalPrice ??
+                                      item?.latestSalePrice ??
+                                      item?.salePrice ??
+                                      item?.price ??
+                                      0
+                              );
+                        const rowQty = qty;
                         const schemeId = item.schemeAdds
                             ? Number(Object.keys(item.schemeAdds)[0])
                             : Number(item.billingSchemeId || 0);
                         const matchedScheme = isSchemeRow
                             ? appliedSchemes.find((s) => Number(s.id) === schemeId)
                             : null;
+                        const bxgyOffer = item.offers?.[0];
                         return {
                             itemCode: item.itemCode,
                             itemName: item.productName,
@@ -2389,30 +2476,41 @@ export default function Dashboard() {
                                   ? {
                                       offerName: item.wheelTicketNo
                                           ? `Wheel Ticket ${item.wheelTicketNo}`
-                                          : "Wheel Ticket",
+                                          : paymentData.wheelTicketNo
+                                            ? `Wheel Ticket ${paymentData.wheelTicketNo}`
+                                            : "Wheel Ticket",
                                       offerAppliedType: "WHEEL",
-                                      offerDiscountAmount:
-                                          effectiveSalePrice <= 0
-                                              ? roundToDecimals(originalUnit * rowQty)
-                                              : roundToDecimals(
-                                                    Math.max(0, (originalUnit - effectiveSalePrice) * rowQty)
-                                                ),
+                                      offerDiscountAmount: roundToDecimals(
+                                          Math.max(0, (originalUnit - effectiveSalePrice) * rowQty) ||
+                                              (effectiveSalePrice <= 0 ? originalUnit * rowQty : 0)
+                                      ),
                                   }
-                                : isLoyaltyRow
-                                  ? {
-                                      offerName: "Loyalty Reward",
-                                      offerAppliedType: "LOYALTY_REWARD",
-                                      offerDiscountAmount: roundToDecimals(originalUnit * rowQty),
-                                  }
-                                : isProductOfferFree
-                                  ? {
-                                      offerName: item.offers?.[0]?.offerName || "Buy X Get Y",
-                                      offerAppliedType: "BUY_X_GET_Y",
-                                      offerDiscountAmount: 0,
-                                  }
-                                  : {}),
+                                  : isLoyaltyRow
+                                    ? {
+                                          offerName: "Loyalty Reward",
+                                          offerAppliedType: "LOYALTY_REWARD",
+                                          offerDiscountAmount: roundToDecimals(originalUnit * rowQty),
+                                      }
+                                    : isProductOfferFree
+                                      ? {
+                                            offerId: bxgyOffer?.offerId ?? bxgyOffer?.id ?? null,
+                                            offerCode: bxgyOffer?.offerCode || null,
+                                            offerName: bxgyOffer?.offerName || "Buy X Get Y",
+                                            offerAppliedType: "BUY_X_GET_Y",
+                                            offerDiscountAmount: 0,
+                                        }
+                                      : hasBxgyFreeSibling
+                                        ? {
+                                              offerId: bxgyOffer?.offerId ?? bxgyOffer?.id ?? null,
+                                              offerCode: bxgyOffer?.offerCode || null,
+                                              offerName: bxgyOffer?.offerName || "Buy X Get Y",
+                                              offerAppliedType: "BUY_X_GET_Y",
+                                              offerDiscountAmount: 0,
+                                          }
+                                        : {}),
                         };
-                    }),
+                    });
+                })(),
             };
 
             // Loyalty reward items (free for points): tagged lines + the selection the server checks and charges.
