@@ -94,6 +94,42 @@ const buildCouponItems = (cartRows) =>
 
 const itemCodeKey = (item) => String(item?.itemCode || item?.productCode || "").trim().toLowerCase();
 
+const appliedSchemeChecksFrom = (schemes) =>
+    (Array.isArray(schemes) ? schemes : [])
+        .filter((scheme) => scheme.status === "APPLIED")
+        .map((scheme) => ({
+            id: Number(scheme.id),
+            schemeName: scheme.schemeName,
+            schemeType: scheme.schemeType,
+            minBillAmount: Number(scheme.minBillAmount || 0),
+            appliedQty: Number(scheme.appliedQty || 0),
+            qtyPerSlab: Math.max(1, Number(scheme.qtyPerSlab || 1)),
+        }));
+
+// After SRN, scheme eligibility uses the amount still left on the bill.
+const schemesBrokenBySrn = (checks, remainingAfterSrn) => {
+    const remaining = Math.max(0, Number(remainingAfterSrn || 0));
+    let balance = remaining;
+    const broken = [];
+    (checks || []).forEach((scheme) => {
+        const minBill = Number(scheme.minBillAmount || 0);
+        if (minBill <= 0) return;
+        if (scheme.schemeType === "ITEM_PRICE") {
+            const perSlab = Math.max(1, Number(scheme.qtyPerSlab || 1));
+            const slabsNeeded = Math.max(1, Math.ceil(Number(scheme.appliedQty || 0) / perSlab));
+            const unlocked = Math.floor((balance + 0.0001) / minBill);
+            if (unlocked < slabsNeeded) {
+                broken.push(scheme);
+                return;
+            }
+            balance = Math.max(0, balance - slabsNeeded * minBill);
+            return;
+        }
+        if (remaining + 0.0001 < minBill) broken.push(scheme);
+    });
+    return broken;
+};
+
 // Free scheme rows are separate from cashier-scanned paid rows. Paid same-item lines must not be
 // freed by evaluate just because itemCode matches the scheme reward.
 export const buildEvaluateCouponItems = (cartRows) => {
@@ -200,6 +236,8 @@ export default function PaymentCollectionModal({
     // recorded: item offers as tagged lines at the offer price, bill offers as `billingSchemeIds`.
     const [schemeBill, setSchemeBill] = useState(null);
     const [schemeEvaluationError, setSchemeEvaluationError] = useState("");
+    const [appliedSchemeChecks, setAppliedSchemeChecks] = useState([]);
+    const [srnSchemeAlert, setSrnSchemeAlert] = useState("");
 
     const { globalCouponEvaluate, isGlobalCouponEvaluate } = useGlobalCouponEvaluate();
     const { validateCoupon, isValidateCoupon } = useValidateCoupon();
@@ -248,6 +286,8 @@ export default function PaymentCollectionModal({
         setSchemePayable(null);
         setSchemeBill(null);
         setSchemeEvaluationError("");
+        setAppliedSchemeChecks([]);
+        setSrnSchemeAlert("");
     };
 
     const toggleSchemeDialog = () => setShowSchemeDialog(!showSchemeDialog);
@@ -324,6 +364,7 @@ export default function PaymentCollectionModal({
             }
             const hasItemSchemeCart =
                 Number(evaluation.itemSchemeDiscount || 0) > 0 && Array.isArray(evaluation.cartItems);
+            setAppliedSchemeChecks(appliedSchemeChecksFrom(evaluation.schemes));
             setSchemeBill(
                 schemeDiscount > 0 || hasItemSchemeCart
                     ? {
@@ -383,6 +424,7 @@ export default function PaymentCollectionModal({
                 )
             );
             setSchemeEvaluationError(errorMessage || "Unable to evaluate billing schemes.");
+            setAppliedSchemeChecks([]);
         }
     };
 
@@ -394,6 +436,8 @@ export default function PaymentCollectionModal({
         setSchemePayable(null);
         setSchemeBill(null);
         setSchemeEvaluationError("");
+        setAppliedSchemeChecks([]);
+        setSrnSchemeAlert("");
 
         // Take back any item the offer had added to the bill.
         onAppliedSchemesChange?.([]);
@@ -810,6 +854,18 @@ export default function PaymentCollectionModal({
             srnAdjustmentError
         ) {
             return;
+        }
+        if (srnAmount > 0 && appliedSchemeChecks.length) {
+            const broken = schemesBrokenBySrn(appliedSchemeChecks, collectionPayable);
+            if (broken.length) {
+                const names = broken.map((scheme) => scheme.schemeName).filter(Boolean).join(", ");
+                setSrnSchemeAlert(
+                    `SRN Adjustment ke baad bacha amount ${priceFormat(collectionPayable)} hai. ${
+                        names ? `${names} ` : "Billing scheme "
+                    }is amount par eligible nahi hai. Sale Adjustment hata do, phir bill generate karo.`
+                );
+                return;
+            }
         }
         onGenerateInvoice(buildPaymentData());
     };
@@ -1468,6 +1524,19 @@ export default function PaymentCollectionModal({
                 onSelect={handleWheelSelect}
             />
         )}
+
+        <KitModal
+            isOpen={Boolean(srnSchemeAlert)}
+            onClose={() => setSrnSchemeAlert("")}
+            maxWidth="xs"
+            title="Sale Adjustment"
+            content={<div className="px-4 pb-2 text-sm text-third-700">{srnSchemeAlert}</div>}
+            actions={
+                <KitButton variant="contained" className="w-auto" size="small" onClick={() => setSrnSchemeAlert("")}>
+                    OK
+                </KitButton>
+            }
+        />
     </>
     );
 }
