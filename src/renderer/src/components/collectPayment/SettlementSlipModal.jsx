@@ -28,16 +28,16 @@ const formatDate = (value, pattern) => {
 const Dashed = () => <div className="my-1.5 border-t border-dashed border-black" />;
 
 const Line = ({ label, value }) => (
-    <div className="grid grid-cols-[42%_58%] gap-1">
-        <span className="truncate">{label}</span>
+    <div className="grid grid-cols-[38%_62%] gap-1">
+        <span className="min-w-0 break-words">{label}</span>
         <span className="min-w-0 break-all">: {value}</span>
     </div>
 );
 
 // Label on the left, amount right-aligned (used for all money lines of the slip).
 const AmtLine = ({ label, value, className = "" }) => (
-    <div className={`flex justify-between gap-1 ${className}`}>
-        <span className="min-w-0 shrink truncate pr-1">{label}</span>
+    <div className={`flex items-start justify-between gap-1 ${className}`}>
+        <span className="min-w-0 break-words pr-1">{label}</span>
         <span className="shrink-0 text-right tabular-nums">{value}</span>
     </div>
 );
@@ -268,10 +268,10 @@ export default function SettlementSlipModal({ isOpen, onClose, slip, store }) {
                     <div className="settlement-slip-screen-only print:hidden">
                         <DayEndSummaryPanel slip={slip} s={s} />
                     </div>
-                    <div className="settlement-slip-print-wrap max-h-[82vh] overflow-y-auto rounded-lg border border-slate-200 print:max-h-none print:overflow-visible print:border-0 print:m-0 print:p-0 print:w-[80mm]">
+                    <div className="settlement-slip-print-wrap max-h-[82vh] overflow-y-auto rounded-lg border border-slate-200 print:max-h-none print:overflow-visible print:border-0 print:m-0 print:p-0 print:w-[72mm]">
                         <div
                             id="settlement-slip-section"
-                            className="mx-auto w-[72mm] max-w-[72mm] box-border bg-white px-1 py-1 font-mono text-[10px] leading-[1.25] uppercase text-black print:mx-0 print:w-[76mm] print:max-w-[76mm] print:px-0"
+                            className="mx-auto w-[72mm] max-w-[72mm] box-border bg-white px-2 py-1 font-mono text-[10px] leading-[1.25] uppercase text-black print:mx-0 print:w-[72mm] print:max-w-[72mm] print:px-[1.5mm]"
                             style={{ page: "day-bill" }}
                         >
                             <div className="flex flex-col items-center text-center">

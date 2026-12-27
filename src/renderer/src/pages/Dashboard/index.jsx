@@ -631,6 +631,81 @@ export default function Dashboard() {
             }
         }
 
+        const couponMrpOf = (itemCode) => {
+            const map = coupon?.itemMrps && typeof coupon.itemMrps === "object" ? coupon.itemMrps : null;
+            if (!map) return null;
+            const key = Object.keys(map).find(
+                (entry) => String(entry).trim().toLowerCase() === String(itemCode || "").trim().toLowerCase()
+            );
+            const amount = key == null ? null : Number(map[key]);
+            return Number.isFinite(amount) && amount > 0 ? amount : null;
+        };
+
+        const wantedMrp = couponMrpOf(wheelItem?.itemCode || product?.itemCode || product?.productCode);
+        const hasWantedLayer = (row) => {
+            if (!row || !wantedMrp) return true;
+            const layers = [...(row.priceLayers || []), ...(row.priceOptions || [])];
+            if (!layers.length) return row.mrpWise === false;
+            return layers.some((layer) => Math.abs(Number(layer.mrp) - wantedMrp) < 0.009);
+        };
+        if (product && wantedMrp && !hasWantedLayer(product)) {
+            for (const query of [wheelItem.itemCode, ...barcodes, wheelItem.itemName, ...(wheelItem.itemCodes || [])]) {
+                if (!query) continue;
+                try {
+                    const found = await window.api.getProducts(String(query));
+                    const fresh = (found || []).find(matches);
+                    if (fresh && hasWantedLayer(fresh)) {
+                        product = fresh;
+                        break;
+                    }
+                    if (fresh) product = fresh;
+                } catch (error) {
+                    /* keep the cached product */
+                }
+            }
+        }
+
+        const applyCouponMrpLayer = (row) => {
+            if (!row) return row;
+            const wanted = couponMrpOf(row.itemCode || row.productCode || wheelItem?.itemCode);
+            if (!wanted) return row;
+            const stockLayers = Array.isArray(row.priceLayers)
+                ? row.priceLayers.filter((layer) => layer.isActive !== false)
+                : [];
+            const optionLayers = Array.isArray(row.priceOptions)
+                ? row.priceOptions.map((option) => ({
+                      id: `opt-${option.id}`,
+                      mrp: Number(option.mrp),
+                      salePrice: option.salePrice,
+                      isPriceOption: true,
+                      isActive: true,
+                  }))
+                : [];
+            const layer = [...stockLayers, ...optionLayers].find(
+                (entry) => Math.abs(Number(entry.mrp) - wanted) < 0.009
+            );
+            if (!layer) {
+                if (!stockLayers.length && !optionLayers.length && row.mrpWise === false) {
+                    return { ...row, latestMRP: wanted, mrp: wanted };
+                }
+                return { ...row, missingCouponMrp: wanted };
+            }
+            return {
+                ...row,
+                id: `${row.baseProductId ?? row.id}-pl-${layer.id}`,
+                baseProductId: row.baseProductId ?? row.id,
+                price: layer.salePrice ?? row.price,
+                salePrice: layer.salePrice ?? row.salePrice,
+                latestSalePrice: layer.salePrice ?? row.latestSalePrice,
+                bkdAmount: layer.salePrice ?? row.bkdAmount,
+                latestMRP: layer.mrp ?? wanted,
+                mrp: layer.mrp ?? wanted,
+                inventoryPriceLayerId: layer.isPriceOption ? null : (layer.id ?? null),
+            };
+        };
+
+        product = applyCouponMrpLayer(product);
+
         const resolvePrice = (row) =>
             wheelUnitPrice(
                 coupon,
@@ -642,7 +717,7 @@ export default function Dashboard() {
         setCartRows((prev) => {
             // Re-picking wheel replaces any previous wheel prize on the bill.
             const base = prev.filter((row) => !row.isWheelItem);
-            if (!product) {
+            if (!product || product.missingCouponMrp) {
                 nextRows = base;
                 return base;
             }
@@ -659,7 +734,11 @@ export default function Dashboard() {
             );
             return nextRows;
         });
-        if (!product && !nextRows.some((row) => matches(row) || (product && sameWheelProduct(row, product)))) {
+        if (product?.missingCouponMrp) {
+            toast.error(
+                `Wheel item ${wheelItem.itemName || wheelItem.itemCode} has no MRP ₹${product.missingCouponMrp} in this store.`
+            );
+        } else if (!product && !nextRows.some((row) => matches(row) || (product && sameWheelProduct(row, product)))) {
             toast.error(`Wheel item ${wheelItem.itemName || wheelItem.itemCode} was not found in this store's stock.`);
         }
         return nextRows;
