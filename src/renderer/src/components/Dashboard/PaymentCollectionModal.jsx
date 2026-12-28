@@ -254,13 +254,15 @@ export default function PaymentCollectionModal({
             : Number(netPayable || 0);
     const payableBeforeRounding = Math.max(0, amountDueBeforeCoupon - couponDiscountAmount);
     const payableAfterDiscounts = roundToWholeRupee(payableBeforeRounding);
-    const roundedOffAmount = roundToDecimals(payableAfterDiscounts - payableBeforeRounding);
     const paymentAdjustmentsRef = useRef({ couponDiscountAmount, srnAmount });
     paymentAdjustmentsRef.current = { couponDiscountAmount, srnAmount };
+    // Invoice subtracts SRN in paise, then rounds once. Cash must follow that same payable.
+    const amountAfterSrn = Math.max(0, payableBeforeRounding - Number(srnAmount || 0));
     const collectionPayable = useMemo(
-        () => roundToWholeRupee(Math.max(0, payableAfterDiscounts - Number(srnAmount || 0))),
-        [payableAfterDiscounts, srnAmount]
+        () => roundToWholeRupee(amountAfterSrn),
+        [amountAfterSrn]
     );
+    const roundedOffAmount = roundToDecimals(collectionPayable - amountAfterSrn);
 
     // Cart total after scheme-aware pricing (free scheme qty does not inflate payable).
     const rowsTotal = (rows) => rows.reduce((sum, item) => sum + schemeAwareLineTotal(item), 0);
@@ -696,35 +698,34 @@ export default function PaymentCollectionModal({
             return;
         }
 
-        const remaining = Number(walletDetails?.data?.adjustmentRemaining || 0);
-        const wholeRemaining = roundToWholeRupee(remaining);
-        const netAmount = payableAfterDiscounts;
+        const remaining = roundToDecimals(Number(walletDetails?.data?.adjustmentRemaining || 0));
+        const appliedAmount = roundToDecimals(amount);
+        const netAmount = roundToDecimals(payableBeforeRounding);
 
-        if (amount > wholeRemaining) {
+        if (appliedAmount > remaining + 0.001) {
             setSrnAdjustmentError(
                 remaining <= 0
                     ? "No SRN adjustment remains; this balance has already been used."
                     : `Adjustment amount cannot exceed ${priceFormat(remaining)}`
             );
             setSrnAmount(0);
-            setPaymentRows(createDefaultPaymentRows(netAmount));
+            setPaymentRows(createDefaultPaymentRows(payableAfterDiscounts));
             return;
         }
 
-        if (amount > netAmount) {
+        if (appliedAmount > netAmount + 0.001) {
             setSrnAdjustmentError(`Adjustment amount cannot exceed Net Payable (${priceFormat(netAmount)})`);
             setSrnAmount(0);
-            setPaymentRows(createDefaultPaymentRows(netAmount));
+            setPaymentRows(createDefaultPaymentRows(payableAfterDiscounts));
             return;
         }
 
         setSrnAdjustmentError("");
-        const wholeSrn = amount;
-        setSrnAmount(wholeSrn);
-        const payable = roundToWholeRupee(Math.max(0, netAmount - wholeSrn));
+        setSrnAmount(appliedAmount);
+        const payable = roundToWholeRupee(Math.max(0, netAmount - appliedAmount));
         setPaymentRows(createDefaultPaymentRows(payable));
 
-    }, [srnAdjustmentInput, walletDetails, payableAfterDiscounts]);
+    }, [srnAdjustmentInput, walletDetails, payableAfterDiscounts, payableBeforeRounding]);
 
     const updateRow = (id, value, payable = collectionPayable) => {
         const rows = [...paymentRows];
@@ -830,8 +831,9 @@ export default function PaymentCollectionModal({
         };
     };
 
-    const adjustmentAmount = Number(walletDetails?.data?.adjustmentAmount || 0);
-    const hasSrnAdjustmentError = Boolean(walletDetails) && Number(netPayable || 0) < adjustmentAmount;
+    const adjustmentRemaining = roundToDecimals(Number(walletDetails?.data?.adjustmentRemaining || 0));
+    const hasSrnAdjustmentError =
+        Boolean(walletDetails) && adjustmentRemaining > roundToDecimals(payableBeforeRounding) + 0.001;
     const nextSlab = couponValidation?.nextSlab;
     const nextSlabQuantity = Number(nextSlab?.minQty || 0) - Number(couponValidation?.eligibleQty || 0);
     const nextSlabMessage =
@@ -879,17 +881,16 @@ export default function PaymentCollectionModal({
             setPaymentRows(createDefaultPaymentRows(netAmount));
             return;
         }
-        const adjustment = Number(walletDetails?.data?.adjustmentAmount || 0);
-        if (netAmount < adjustment) {
+        const remaining = roundToDecimals(Number(walletDetails?.data?.adjustmentRemaining || 0));
+        if (remaining <= 0 || remaining > roundToDecimals(payableBeforeRounding) + 0.001) {
             setSrnAdjustmentInput("");
             setSrnAmount(0);
             setSrnAdjustmentError("");
             setPaymentRows(createDefaultPaymentRows(netAmount));
             return;
         }
-        const wholeAdjustment = adjustment;
-        setSrnAdjustmentInput(String(wholeAdjustment));
-    }, [walletDetails, payableAfterDiscounts]);
+        setSrnAdjustmentInput(String(remaining));
+    }, [walletDetails, payableAfterDiscounts, payableBeforeRounding]);
 
 
     useEffect(() => {
@@ -1313,8 +1314,8 @@ export default function PaymentCollectionModal({
                                 disabled
                                 helperText={
                                     srnAdjustmentError ||
-                                    (walletDetails && Number(netPayable || 0) < adjustmentAmount
-                                        ? `You cannot use the SRN adjustment because the adjustment amount (${priceFormat(adjustmentAmount)}) exceeds the net payable (${priceFormat(netPayable)}).`
+                                    (hasSrnAdjustmentError
+                                        ? `You cannot use the SRN adjustment because the remaining amount (${priceFormat(adjustmentRemaining)}) exceeds the net payable (${priceFormat(payableBeforeRounding)}).`
                                         : "SRN adjustment amount is applied automatically.")
                                 }
                                 error={Boolean(srnAdjustmentError) || hasSrnAdjustmentError}
