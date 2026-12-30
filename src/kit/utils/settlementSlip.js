@@ -1,4 +1,5 @@
 import { normalizeBillPayments } from "./billPayments";
+import { roundToWholeRupee } from "./priceFormat";
 
 const toNumber = (value) => Number(value || 0);
 const round2 = (value) => Math.round(toNumber(value) * 100) / 100;
@@ -89,13 +90,17 @@ export const buildSettlementSummary = ({
     const cash = round2(dayEnd.cash);
     const cashRefund = round2(dayEnd.refunds?.cash);
 
-    const expectedCash = round2(toNumber(openingCash) + cash - toNumber(advanceAmount) - toNumber(voucherAmount));
+    // Sale-return cash can leave paise (e.g. 232.50). Drawer notes are whole rupees, so
+    // expected cash is rounded and Shortage / Excess is judged on that rounded figure.
+    const expectedCashExact = round2(toNumber(openingCash) + cash - toNumber(advanceAmount) - toNumber(voucherAmount));
+    const expectedCash = roundToWholeRupee(expectedCashExact);
+    const roundOff = round2(expectedCash - expectedCashExact);
     // Counter cash stays in the drawer; only the submitted cash leaves it. So the cash that
     // must be submitted is Expected Cash - Counter Cash, and Short / Excess is judged by
     // comparing the Submitted Summary against that figure (no combined "total cash" line).
     const cashToSubmit = round2(expectedCash - toNumber(counter.totalCash));
     const actualCash = round2(toNumber(counter.totalCash) + toNumber(submitted.totalCash));
-    const difference = round2(toNumber(submitted.totalCash) - cashToSubmit);
+    const difference = roundToWholeRupee(toNumber(submitted.totalCash) - cashToSubmit);
 
     const cardSale = round2(toNumber(dayEnd.card) + toNumber(dayEnd.refunds?.card));
     const upiSale = round2(toNumber(dayEnd.upi) + toNumber(dayEnd.refunds?.upi));
@@ -139,6 +144,8 @@ export const buildSettlementSummary = ({
         voucherAmount: round2(voucherAmount),
         voucherCount: toNumber(voucherCount),
         expectedCash,
+        expectedCashExact,
+        roundOff,
         actualCash,
         shortage: difference < 0 ? -difference : 0,
         excess: difference > 0 ? difference : 0,

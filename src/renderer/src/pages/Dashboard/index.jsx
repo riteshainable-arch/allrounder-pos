@@ -99,7 +99,7 @@ export const POS_STORE_ID = 1;
 const HOLD_BILL_STORAGE_KEY = "dashboardHoldBills";
 
 // Weighing-scale label prints the product barcode and the weight as `barcode-qty`, e.g. 890556-1.068.
-const SCALE_LABEL_PATTERN = /^(\d+)-(\d+(?:\.\d+)?)$/;
+const SCALE_LABEL_PATTERN = /^(\d+)\s*[-–]\s*(\d+(?:\.\d+)?)$/;
 
 const roundQty = (value) => {
     const parsed = Number(value);
@@ -115,6 +115,8 @@ const parseScaleLabel = (value) => {
     return { code: match[1], qty };
 };
 
+const isScaleLabel = (value) => Boolean(parseScaleLabel(value));
+
 const isLooseQty = (value) => {
     const qty = roundQty(value);
     return qty > 0 && Math.abs(qty - Math.round(qty)) > 0.0001;
@@ -122,9 +124,20 @@ const isLooseQty = (value) => {
 
 const isLooseCartRow = (row) => {
     if (row?.loose === true) return true;
+    if (isLooseQty(row?.quantity)) return true;
     const named = String(row?.unitOfMeasure || "").trim();
     if (/^(kg|kgs|kilogram|kilograms)$/i.test(named)) return true;
     return /^loose\b/i.test(String(row?.productName || row?.itemName || ""));
+};
+
+const scanSeparatorKey = (event) => {
+    if (event.key === "-" || event.key === "Minus" || event.key === "Subtract" || event.code === "Minus" || event.code === "NumpadSubtract") {
+        return "-";
+    }
+    if (event.key === "." || event.key === "Decimal" || event.code === "NumpadDecimal") {
+        return ".";
+    }
+    return null;
 };
 
 const saleUnit = (row) => (isLooseCartRow(row) ? "kg" : "");
@@ -1418,12 +1431,11 @@ export default function Dashboard() {
 
             const freeRow = prev.find((x) => x.offerForId === row.id);
             const oldTotal = row.quantity + (freeRow?.quantity || 0);
-            // Match UI/saleUnit: name "LOOSE …" / kg UOM counts even if product.loose flag is missing.
-            const loose = isLooseCartRow(row);
-            const minQty = loose ? 0.001 : 1;
+            // Any cart line can take a weighed/decimal qty (half kg rice, scale labels, manual 0.5).
+            const minQty = 0.001;
             const nextQty = (value) => {
                 const rounded = roundQty(value);
-                return Math.max(minQty, loose ? rounded : Math.round(rounded) || minQty);
+                return Math.max(minQty, rounded || minQty);
             };
 
             let totalQty;
@@ -1437,8 +1449,10 @@ export default function Dashboard() {
             }
 
             const isIncrease = totalQty > oldTotal;
+            const weighedRow =
+                isLooseQty(totalQty) || isLooseCartRow(row) ? { ...row, loose: true } : row;
 
-            const offer = pickBuyXGetYOffer(row) || row.offers?.[0];
+            const offer = pickBuyXGetYOffer(weighedRow) || weighedRow.offers?.[0];
             const offerRatio = resolveOfferRatio(offer);
 
             switch (true) {
@@ -1448,11 +1462,11 @@ export default function Dashboard() {
                         action === "input"
                             ? nextQty(quantity)
                             : action === "increment"
-                                ? nextQty(row.quantity + 1)
-                                : nextQty(row.quantity - 1);
+                                ? nextQty(weighedRow.quantity + 1)
+                                : nextQty(weighedRow.quantity - 1);
                     const rowWithOffer = offer
-                        ? { ...row, offers: [offer, ...(row.offers || []).filter((o) => o !== offer)] }
-                        : row;
+                        ? { ...weighedRow, offers: [offer, ...(weighedRow.offers || []).filter((o) => o !== offer)] }
+                        : weighedRow;
                     return applyBuyXGetY(prev, rowWithOffer, paidQty, { fromPaid: true });
                 }
 
@@ -1461,21 +1475,21 @@ export default function Dashboard() {
                         action === "input"
                             ? totalQty
                             : isIncrease
-                                ? row.quantity + 1
-                                : Math.max(1, row.quantity - 1);
+                                ? weighedRow.quantity + 1
+                                : Math.max(minQty, weighedRow.quantity - 1);
 
-                    if (row.offerChoiceStatus === "WITH_OFFER") {
+                    if (weighedRow.offerChoiceStatus === "WITH_OFFER") {
                         return applyBuyXGetYChoice(
                             prev,
-                            row,
+                            weighedRow,
                             paidQty,
-                            row.selectedAlternate
+                            weighedRow.selectedAlternate
                         );
                     }
 
                     setShowBuyWithoutOffer(false);
-                    setPendingProduct(row);
-                    setPendingQty(Math.max(1, totalQty));
+                    setPendingProduct(weighedRow);
+                    setPendingQty(Math.max(minQty, totalQty));
                     setSelectedOffer(offer);
                     toggleOfferChoiceModal();
 
@@ -1500,29 +1514,29 @@ export default function Dashboard() {
                 // }
 
                 case offer?.offerType === offerTypes.COMBO: {
-                    const requiredQty = Number(row.offers[0].requiredItem.chargeableQty);
+                    const requiredQty = Number(weighedRow.offers[0].requiredItem.chargeableQty);
 
                     let comboTotalQty;
 
-                    if (row.comboStatus === "WITH_COMBO") {
+                    if (weighedRow.comboStatus === "WITH_COMBO") {
                         comboTotalQty =
                             action === "increment"
-                                ? row.quantity + requiredQty
-                                : Math.max(requiredQty, row.quantity - requiredQty);
+                                ? weighedRow.quantity + requiredQty
+                                : Math.max(requiredQty, weighedRow.quantity - requiredQty);
                     } else {
                         const comboRow = prev.find(
                             x =>
-                                x.parentId === row.id &&
+                                x.parentId === weighedRow.id &&
                                 x.comboStatus === "WITH_COMBO"
                         );
 
                         comboTotalQty = (comboRow?.quantity || 0) +
                             (action === "increment"
-                                ? row.quantity + 1
-                                : Math.max(1, row.quantity - 1));
+                                ? weighedRow.quantity + 1
+                                : Math.max(minQty, weighedRow.quantity - 1));
                     }
 
-                    return applyComboOffer(prev, row, comboTotalQty);
+                    return applyComboOffer(prev, weighedRow, comboTotalQty);
                 }
 
                 case offer?.offerType === offerTypes.FOC_WITH_OFFER_PRICE: {
@@ -1530,30 +1544,30 @@ export default function Dashboard() {
                         action === "input"
                             ? totalQty
                             : isIncrease
-                                ? row.quantity + 1
-                                : Math.max(1, row.quantity - 1);
+                                ? weighedRow.quantity + 1
+                                : Math.max(minQty, weighedRow.quantity - 1);
 
-                    if (row.focStatus === "WITH_OFFER") {
+                    if (weighedRow.focStatus === "WITH_OFFER") {
                         return applyFOCOffer(
                             prev,
-                            row,
+                            weighedRow,
                             paidQty,
-                            row.selectedAlternate
+                            weighedRow.selectedAlternate
                         );
                     }
 
-                    if (row.focStatus === "WITHOUT_OFFER") {
-                        return updateNormalRow(prev, row, paidQty);
+                    if (weighedRow.focStatus === "WITHOUT_OFFER") {
+                        return updateNormalRow(prev, weighedRow, paidQty);
                     }
 
                     return prev;
                 }
 
                 case offer?.offerType === offerTypes.DISCOUNT:
-                    return applyDiscountOffer(prev, row, Math.max(1, totalQty));
+                    return applyDiscountOffer(prev, weighedRow, totalQty);
 
                 default:
-                    return updateNormalRow(prev, row, totalQty);
+                    return updateNormalRow(prev, weighedRow, totalQty);
             }
         });
     };
@@ -2118,8 +2132,8 @@ export default function Dashboard() {
                         }
                     }}
                     size="small"
-                    // Loose/kg can be 1.25; pcs stay whole. (SRN uses the same step rule.)
-                    step={isLooseCartRow(params.row) ? 0.001 : 1}
+                    // Manual qty can be 0.5 / 0.504 on any item, including packed rice.
+                    step={0.001}
                     disabled={
                         params.row.isOfferItem ||
                         params.row.isWheelItem ||
@@ -2161,9 +2175,10 @@ export default function Dashboard() {
                         }
                     }}
                     onValueChange={(value, action) => {
-                        const isLoose = isLooseCartRow(params.row);
-                        const minQty = isLoose ? 0.001 : 1;
-                        if (action === "decrement" && Number(params.row.quantity) <= minQty) {
+                        const qty = Number(params.row.quantity) || 0;
+                        const weightLine = isLooseCartRow(params.row);
+                        const minQty = weightLine ? 0.001 : 1;
+                        if (action === "decrement" && qty <= minQty) {
                             setSelectedRow(params.row);
                             toggleDeleteDialog();
                             return;
@@ -2978,11 +2993,12 @@ export default function Dashboard() {
             }
 
             const buffer = now - sequence.lastKeyAt > 1000 ? "" : sequence.digits;
+            const separator = scanSeparatorKey(event);
             const nextBuffer = /^\d$/.test(event.key)
                 ? buffer + event.key
-                : event.key === "-" && /^\d+$/.test(buffer)
+                : separator === "-" && /^\d+$/.test(buffer)
                     ? buffer + "-"
-                    : event.key === "." && /^\d+-\d+$/.test(buffer)
+                    : separator === "." && /^\d+-\d+$/.test(buffer)
                         ? buffer + "."
                         : null;
 
@@ -3000,11 +3016,11 @@ export default function Dashboard() {
             }
 
             if (scanEnabled && (event.key === "NumLock" || event.key === "ScrollLock")) {
-                const isScaleLabel = SCALE_LABEL_PATTERN.test(sequence.digits);
+                const scaleLabel = isScaleLabel(sequence.digits);
                 const isFastBarcode =
-                    (isScaleLabel || sequence.digits.length >= 8) &&
+                    (scaleLabel || sequence.digits.length >= 8) &&
                     now - sequence.lastKeyAt <= 1000 &&
-                    (isScaleLabel || now - sequence.startedAt <= 250);
+                    (scaleLabel || now - sequence.startedAt <= 250);
 
                 if (isFastBarcode) {
                     event.preventDefault();
@@ -3033,7 +3049,7 @@ export default function Dashboard() {
 
             if (event.key === "Enter") {
                 const hasRecentDigits = sequence.digits.length > 0 && now - sequence.lastKeyAt <= 1000;
-                const isScaleLabel = SCALE_LABEL_PATTERN.test(sequence.digits);
+                const scaleLabel = isScaleLabel(sequence.digits);
                 const isFastBarcode =
                     sequence.digits.length >= 8 &&
                     hasRecentDigits &&
@@ -3046,7 +3062,7 @@ export default function Dashboard() {
                     startedAt: 0,
                 };
 
-                if (scanEnabled && hasRecentDigits && (isScaleLabel || (isFastBarcode && /^\d{8,}$/.test(scannedBarcode)))) {
+                if (scanEnabled && hasRecentDigits && (scaleLabel || (isFastBarcode && /^\d{8,}$/.test(scannedBarcode)))) {
                     event.preventDefault();
                     event.stopImmediatePropagation();
 
@@ -3894,7 +3910,7 @@ export default function Dashboard() {
                                                         const exactBarcodeMatch =
                                                             String(option.obj.barcode ?? "").trim() === search;
 
-                                                        if ((/^\d{8,}$/.test(search) || SCALE_LABEL_PATTERN.test(search)) && !exactBarcodeMatch) {
+                                                        if ((/^\d{8,}$/.test(search) || isScaleLabel(search)) && !exactBarcodeMatch) {
                                                             resolveScannedBarcode(search, "product-search");
                                                             return;
                                                         }
@@ -3945,7 +3961,7 @@ export default function Dashboard() {
                                                     setBarcodeSearchInput(barcode);
                                                     clearTimeout(barcodeSearchTimerRef.current);
 
-                                                    if (/^\d{8,}$/.test(barcode.trim()) || SCALE_LABEL_PATTERN.test(barcode.trim())) {
+                                                    if (/^\d{8,}$/.test(barcode.trim()) || isScaleLabel(barcode.trim())) {
                                                         barcodeSearchTimerRef.current = window.setTimeout(() => {
                                                             resolveScannedBarcode(barcode.trim());
                                                         }, 180);

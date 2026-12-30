@@ -812,11 +812,13 @@ const KOTPrintModal = ({ isOpen, onClose, selectedItems: selectedItemsProp, auto
                                                 <span>Customer</span>
                                                 <span className="font-bold">{wheelTicket.customerPhone}</span>
                                             </div>
-                                            {wheelTicket.customerName && (
+                                            {(wheelTicket.customerName || selectedItems?.customerName) && (
                                                 <div className="flex justify-between gap-2">
                                                     <span>Name</span>
                                                     <span className="font-bold">
-                                                        {initialLettersCapitalize(wheelTicket.customerName)}
+                                                        {initialLettersCapitalize(
+                                                            wheelTicket.customerName || selectedItems.customerName
+                                                        )}
                                                     </span>
                                                 </div>
                                             )}

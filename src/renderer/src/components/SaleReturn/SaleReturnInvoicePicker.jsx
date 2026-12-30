@@ -72,6 +72,9 @@ const buildQueryParams = ({
         storeId,
         startDate,
         endDate,
+        // Any cashier can return any customer's bill, including one another cashier sold.
+        forSaleReturn: true,
+        isReturnBill: false,
     };
 
     const phone = customerPhone.trim();

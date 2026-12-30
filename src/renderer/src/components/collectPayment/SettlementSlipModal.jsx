@@ -182,6 +182,7 @@ const DayEndSummaryPanel = ({ slip, s }) => {
                     <SummaryRow label="+ Cash Sale" value={priceFormat(s.cashSale)} />
                     {s.cashRefund > 0 && <SummaryRow label="− Cash Refund" value={priceFormat(s.cashRefund)} />}
                     <SummaryRow label="− Advance + Voucher" value={priceFormat(s.advanceAmount + s.voucherAmount)} />
+                    {s.roundOff !== 0 && <SummaryRow label="Round Off" value={priceFormat(s.roundOff)} />}
                     <SummaryRow label="Expected Cash" value={priceFormat(s.expectedCash)} />
                     <SummaryRow
                         label={s.shortage > 0 ? "Shortage" : "Excess"}
@@ -321,6 +322,7 @@ export default function SettlementSlipModal({ isOpen, onClose, slip, store }) {
                             {s.cashRefund > 0 && <AmtLine label="- CASH REFUND" value={amount(s.cashRefund)} />}
                             <AmtLine label={`- ADVANCES (${s.advanceCount})`} value={amount(s.advanceAmount)} />
                             {s.voucherAmount > 0 && <AmtLine label={`- VOUCHERS (${s.voucherCount})`} value={amount(s.voucherAmount)} />}
+                            {s.roundOff !== 0 && <AmtLine label="ROUNDOFF" value={amount(s.roundOff)} />}
                             <Dashed />
                             <AmtLine label="COUNTER SUMMARY" value={amount(s.counterCash)} />
                             <AmtLine label="SUBMITTED SUMMARY" value={amount(s.submittedCash)} />

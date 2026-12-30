@@ -1,6 +1,6 @@
 {
   "name": "allrounder-payroll",
-  "version": "1.0.48",
+  "version": "1.0.49",
   "description": "An Electron application with React",
   "main": "./out/main/index.js",
   "author": "example.com",
