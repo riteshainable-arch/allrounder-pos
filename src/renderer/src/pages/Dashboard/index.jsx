@@ -1568,24 +1568,24 @@ export default function Dashboard() {
                 case offer?.offerType === offerTypes.COMBO: {
                     const requiredQty = Number(weighedRow.offers[0].requiredItem.chargeableQty);
 
+                    // Without-bundle lines stay on sale price. Typed qty (1.5) must be kept, not treated as a minus click.
+                    if (weighedRow.comboStatus === "WITHOUT_COMBO") {
+                        const paidQty =
+                            action === "input"
+                                ? nextQty(quantity)
+                                : action === "increment"
+                                    ? nextQty(weighedRow.quantity + 1)
+                                    : nextQty(weighedRow.quantity - 1);
+                        return updateNormalRow(prev, weighedRow, paidQty);
+                    }
+
                     let comboTotalQty;
-
-                    if (weighedRow.comboStatus === "WITH_COMBO") {
-                        comboTotalQty =
-                            action === "increment"
-                                ? weighedRow.quantity + requiredQty
-                                : Math.max(requiredQty, weighedRow.quantity - requiredQty);
+                    if (action === "input") {
+                        comboTotalQty = nextQty(quantity);
+                    } else if (action === "increment") {
+                        comboTotalQty = weighedRow.quantity + requiredQty;
                     } else {
-                        const comboRow = prev.find(
-                            x =>
-                                x.parentId === weighedRow.id &&
-                                x.comboStatus === "WITH_COMBO"
-                        );
-
-                        comboTotalQty = (comboRow?.quantity || 0) +
-                            (action === "increment"
-                                ? weighedRow.quantity + 1
-                                : Math.max(minQty, weighedRow.quantity - 1));
+                        comboTotalQty = Math.max(requiredQty, weighedRow.quantity - requiredQty);
                     }
 
                     return applyComboOffer(prev, weighedRow, comboTotalQty);
