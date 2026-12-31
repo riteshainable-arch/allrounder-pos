@@ -61,17 +61,27 @@ export default function useKeyboardShortcuts({
                 return;
             }
 
+            // Scale labels are typed as 112201-0.500. The "-" must stay in the barcode
+            // field; treating it as "decrease qty" deletes a 0.5 kg line and the scanner Enter confirms it.
+            const activeElement = document.activeElement;
+            const typingInField =
+                activeElement?.tagName === "INPUT" ||
+                activeElement?.tagName === "TEXTAREA" ||
+                Boolean(activeElement?.isContentEditable);
+            const typingInQtySpinner = Boolean(activeElement?.closest?.("[data-pos-qty]"));
+            const allowQtyShortcut = !typingInField || typingInQtySpinner;
+
             /* -------------------------
                     + / - Quantity
             ------------------------- */
 
-            if ((e.key === "+" || e.key === "=" || e.code === "NumpadAdd") && selectedRow) {
+            if (allowQtyShortcut && (e.key === "+" || e.key === "=" || e.code === "NumpadAdd") && selectedRow) {
                 e.preventDefault();
                 handleQuantityChange(selectedRow.id, selectedRow.quantity + 1, "increment");
                 return;
             }
 
-            if ((e.key === "-" || e.code === "NumpadSubtract") && selectedRow) {
+            if (allowQtyShortcut && (e.key === "-" || e.code === "NumpadSubtract") && selectedRow) {
                 e.preventDefault();
                 const row = cartRows.find(r => r.id === selectedRow.id);
                 if (!row) return;
@@ -137,7 +147,7 @@ export default function useKeyboardShortcuts({
                 }
             }
 
-            if (e.key === "Delete" && selectedRow) {
+            if (allowQtyShortcut && e.key === "Delete" && selectedRow) {
                 e.preventDefault();
                 handleRemoveOfferSet?.(selectedRow.id);
                 return;
@@ -315,6 +325,10 @@ export default function useKeyboardShortcuts({
 
             if (showDeleteDialog) {
                 if (e.key === "Enter") {
+                    // A scanner finishes with Enter. If a text field is focused, that Enter belongs to the scan/search, not to confirming delete.
+                    if (typingInField && !typingInQtySpinner) {
+                        return;
+                    }
                     e.preventDefault();
                     onDelete();
                     return;

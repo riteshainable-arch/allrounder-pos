@@ -105,6 +105,7 @@ const NumberSpinner = React.forwardRef(({
 
     return (
         <FormControl
+            data-pos-qty="true"
             size={size}
             disabled={disabled}
             error={error}
