@@ -23,8 +23,11 @@ const NumberSpinner = React.forwardRef(({
     ...other
 }, ref) => {
     const id = idProp || React.useId();
-    const numericValue = Number(value ?? min) || min;
+    const parsedValue = Number(value);
+    const numericValue = Number.isFinite(parsedValue) ? parsedValue : min;
     const inputRef = React.useRef(null);
+    const focusedRef = React.useRef(false);
+    const [draft, setDraft] = React.useState(null);
     React.useImperativeHandle(ref, () => ({
         focus() {
             inputRef.current?.focus();
@@ -32,14 +35,16 @@ const NumberSpinner = React.forwardRef(({
         }
     }));
     const safeStep = Number(step) > 0 ? Number(step) : 1;
+    const allowDecimal = safeStep < 1;
 
     const clampValue = (nextValue) => {
-        let safeValue = Math.max(min, Number(nextValue) || min);
+        const parsed = Number(nextValue);
+        let safeValue = Number.isFinite(parsed) ? parsed : min;
+        safeValue = Math.max(min, safeValue);
         if (Number.isFinite(max)) {
             safeValue = Math.min(max, safeValue);
         }
         // Snap to the step grid. step=1 → whole pcs only; step=0.001 → loose kg decimals.
-        // (Previously only step > 1 snapped, so pcs items could keep typed values like 0.5.)
         safeValue = Math.round(safeValue / safeStep) * safeStep;
         if (safeStep < 1) {
             safeValue = Math.round(safeValue * 1000) / 1000;
@@ -53,26 +58,41 @@ const NumberSpinner = React.forwardRef(({
         return safeValue;
     };
 
-    const handleChange = (nextValue, action = "input") => {
+    const commitValue = (nextValue, action = "input") => {
         if (!onValueChange) return;
+        const parsed = Number(nextValue);
+        if (!Number.isFinite(parsed)) return;
+        onValueChange(clampValue(parsed), action);
+    };
 
-        const parsedValue = Number(nextValue);
-        if (!Number.isFinite(parsedValue)) return;
+    const isDraftAllowed = (raw) => {
+        if (raw === "") return true;
+        return allowDecimal ? /^\d*\.?\d*$/.test(raw) : /^\d*$/.test(raw);
+    };
 
-        onValueChange(clampValue(parsedValue), action);
+    const canCommitDraft = (raw) => {
+        if (raw === "" || raw === "." || raw.endsWith(".")) return false;
+        const parsed = Number(raw);
+        return Number.isFinite(parsed) && parsed >= min;
     };
 
     const handleIncrement = () => {
         if (disabled) return;
         onFocus?.();
-        handleChange(numericValue + safeStep, "increment");
+        setDraft(null);
+        commitValue(numericValue + (allowDecimal ? 1 : safeStep), "increment");
     };
 
     const handleDecrement = () => {
         if (disabled) return;
         onFocus?.();
-        handleChange(numericValue - safeStep, "decrement");
+        setDraft(null);
+        commitValue(numericValue - (allowDecimal ? 1 : safeStep), "decrement");
     };
+
+    React.useEffect(() => {
+        if (!focusedRef.current) setDraft(null);
+    }, [value]);
 
     React.useEffect(() => {
         if (autoFocus) {
@@ -126,17 +146,42 @@ const NumberSpinner = React.forwardRef(({
                 <OutlinedInput
                     inputRef={inputRef}
                     id={id}
-                    value={numericValue}
-                    type="number"
+                    value={draft !== null ? draft : String(numericValue)}
+                    type="text"
                     inputProps={{
-                        inputMode: safeStep < 1 ? 'decimal' : 'numeric',
+                        inputMode: allowDecimal ? 'decimal' : 'numeric',
                         min,
                         max,
                         step: safeStep,
                     }}
-                    onFocus={onFocus}
-                    onKeyDown={onKeyDown}
-                    onChange={(event) => handleChange(event.target.value)}
+                    onFocus={(event) => {
+                        focusedRef.current = true;
+                        setDraft(String(numericValue));
+                        event.target.select();
+                        onFocus?.(event);
+                    }}
+                    onBlur={() => {
+                        focusedRef.current = false;
+                        if (draft !== null && canCommitDraft(draft)) {
+                            commitValue(draft, "input");
+                        }
+                        setDraft(null);
+                    }}
+                    onKeyDown={(event) => {
+                        if (event.key === "Enter" && draft !== null && canCommitDraft(draft)) {
+                            commitValue(draft, "input");
+                            setDraft(null);
+                        }
+                        onKeyDown?.(event);
+                    }}
+                    onChange={(event) => {
+                        const raw = event.target.value;
+                        if (!isDraftAllowed(raw)) return;
+                        setDraft(raw);
+                        if (canCommitDraft(raw)) {
+                            commitValue(raw, "input");
+                        }
+                    }}
                     disabled={disabled}
                     sx={{
                         pr: 0,

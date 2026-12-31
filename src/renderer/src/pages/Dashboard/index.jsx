@@ -130,6 +130,43 @@ const isLooseCartRow = (row) => {
     return /^loose\b/i.test(String(row?.productName || row?.itemName || ""));
 };
 
+// Scheme gift lines stay free. A later scan/search of the same item must add a paid row, not more free qty.
+const isSchemeGiftRow = (row) =>
+    Boolean(row?.isBillingSchemeItem) ||
+    (Boolean(row?.schemeAdds) && Number(row?.schemeBaseQty || 0) <= 0) ||
+    String(row?.id || "").includes("-scheme-");
+
+const paidProductFromScan = (row) => {
+    if (!row || !isSchemeGiftRow(row)) return row;
+    const sale = Number(
+        row.originalSalePrice ??
+            row.bkdAmount ??
+            row.latestSalePrice ??
+            row.salePrice ??
+            row.price ??
+            0
+    );
+    const baseId = row.baseProductId ?? String(row.id).replace(/-scheme-[^-]+$/, "");
+    const {
+        schemeAdds: _adds,
+        schemeBaseQty: _base,
+        schemeUnitPrice: _unit,
+        schemeStale: _stale,
+        isBillingSchemeItem: _flag,
+        isOfferFreeItem: _free,
+        ...rest
+    } = row;
+    return {
+        ...rest,
+        id: baseId,
+        baseProductId: row.baseProductId ?? baseId,
+        price: sale,
+        salePrice: sale,
+        latestSalePrice: sale,
+        bkdAmount: sale,
+    };
+};
+
 const scanSeparatorKey = (event) => {
     if (event.key === "-" || event.key === "Minus" || event.key === "Subtract" || event.code === "Minus" || event.code === "NumpadSubtract") {
         return "-";
@@ -1152,6 +1189,7 @@ export default function Dashboard() {
     const handleProductSelect = (productArg, selectedPriceLayer = null, addQty = 1) => {
         if (!productArg) return;
         if (!requireDayStarted()) return;
+        productArg = paidProductFromScan(productArg);
 
         const extraQty = roundQty(addQty) > 0 ? roundQty(addQty) : 1;
         let product =
@@ -1449,7 +1487,7 @@ export default function Dashboard() {
             const minQty = 0.001;
             const nextQty = (value) => {
                 const rounded = roundQty(value);
-                return Math.max(minQty, rounded || minQty);
+                return rounded > 0 ? Math.max(minQty, rounded) : minQty;
             };
 
             let totalQty;
@@ -2158,6 +2196,7 @@ export default function Dashboard() {
                         }
                     }}
                     size="small"
+                    min={0.001}
                     // Manual qty can be 0.5 / 0.504 on any item, including packed rice.
                     step={0.001}
                     disabled={
@@ -2209,7 +2248,12 @@ export default function Dashboard() {
                             toggleDeleteDialog();
                             return;
                         }
-                        handleQuantityChange(params.row.id, Number(value) || minQty, action);
+                        const parsedQty = Number(value);
+                        handleQuantityChange(
+                            params.row.id,
+                            Number.isFinite(parsedQty) && parsedQty > 0 ? parsedQty : minQty,
+                            action
+                        );
                     }}
                 />
             ),
@@ -2932,8 +2976,9 @@ export default function Dashboard() {
             const matchesBarcode = (item) => getProductBarcodes(item).includes(scannedBarcode);
             const matchesItemCode = (item) =>
                 String(item.itemCode ?? item.productCode ?? "").trim().toLowerCase() === scannedBarcode;
-            const inMemoryProducts = [...cartRows, ...productsList];
-            let product = inMemoryProducts.find(matchesBarcode);
+            // Prefer the catalog product. A scheme gift already on the bill must not be scanned again as more free qty.
+            const catalogHit = (list) => (list || []).find((item) => !isSchemeGiftRow(item) && matchesBarcode(item));
+            let product = catalogHit(productsList) || catalogHit(cartRows);
 
             if (!product) {
                 const products = (await window.api.getProducts(lookup)) || [];
