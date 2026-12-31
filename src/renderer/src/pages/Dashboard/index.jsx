@@ -760,10 +760,21 @@ export default function Dashboard() {
     // Cashier picked the wheel coupon (customer number + ticket verified): put the prize item on the bill at
     // wheel price and remember the ticket + coupon. Collect Payment still validates for redemption.
     // Re-open / re-select replaces the previous wheel (old prize removed, new one applied).
-    const handleWheelPick = async ({ coupon, ticketNo }) => {
+    const handleWheelPick = async ({ coupon, ticketNo, item }) => {
         setShowWheelTicket(false);
         const ticket = String(ticketNo || "").trim();
-        const prize = coupon?.items?.[0] || (coupon?.itemCodes?.[0] ? { itemCode: coupon.itemCodes[0], itemCodes: coupon.itemCodes } : null);
+        const prizeOptions = coupon?.items?.length
+            ? coupon.items
+            : (coupon?.itemCodes || []).map((code) => ({ itemCode: code }));
+        const prize = item?.itemCode || item?.barcodes?.length
+            ? item
+            : prizeOptions.length === 1
+              ? prizeOptions[0]
+              : null;
+        if (prizeOptions.length > 1 && !prize) {
+            toast.error("Select which wheel item the customer won.");
+            return;
+        }
         if (prize) await handleEnsureWheelItem(prize, ticket, coupon);
         else {
             setCartRows((prev) => prev.filter((row) => !row.isWheelItem));
@@ -1313,8 +1324,8 @@ export default function Dashboard() {
 
                     setSelectedRow(comboRow || normalRow || product);
                     setPendingProduct(product);
-                    const totalQty = (comboRow?.quantity || 0) + (normalRow?.quantity || 0);
-                    setPendingQty(totalQty);
+                    // Keep the scanned/typed qty (scale label 5.014 kg) for Buy Without Bundle.
+                    setPendingQty(extraQty);
 
                     toggleComboModal();
                     return currentRows;
@@ -1361,6 +1372,7 @@ export default function Dashboard() {
                         setSelectedRow(product);
                         setPendingProduct(product);
                         setSelectedOffer(offer);
+                        setPendingQty(extraQty);
                         toggleFOCModal();
                         return currentRows;
                     }
@@ -1385,6 +1397,7 @@ export default function Dashboard() {
                         setSelectedRow(existingWithoutOffer);
                         setPendingProduct(existingWithoutOffer);
                         setSelectedOffer(offer);
+                        setPendingQty(extraQty);
                         toggleFOCModal();
                         return currentRows;
                     }
@@ -1397,6 +1410,7 @@ export default function Dashboard() {
                     setSelectedRow(product);
                     setPendingProduct(product);
                     setSelectedOffer(offer);
+                    setPendingQty(extraQty);
                     toggleFOCModal();
                     return currentRows;
                 }
@@ -1760,25 +1774,35 @@ export default function Dashboard() {
     // };
 
     const handleBuyWithoutCombo = () => {
+        const addQty = roundQty(pendingQty) > 0 ? roundQty(pendingQty) : 1;
         setCartRows(prev => {
-            const comboRow = prev.find(
-                x =>
-                    x.parentId === pendingProduct.id &&
-                    x.comboStatus === "WITH_COMBO"
-            );
-
+            const productId = pendingProduct.parentId || pendingProduct.id;
             const normalRow = prev.find(
                 x =>
-                    x.id === pendingProduct.id &&
+                    x.id === productId &&
                     x.comboStatus === "WITHOUT_COMBO"
             );
 
-            const totalQty =
-                (comboRow?.quantity || 0) +
-                (normalRow?.quantity || 0) +
-                1;
+            const nextQty = roundQty((normalRow?.quantity || 0) + addQty);
+            const unitPrice =
+                pendingProduct.bkdAmount ??
+                pendingProduct.salePrice ??
+                pendingProduct.latestSalePrice;
 
-            return applyComboOffer(prev, pendingProduct, totalQty);
+            return updateNormalRow(
+                prev,
+                {
+                    ...pendingProduct,
+                    id: productId,
+                    parentId: undefined,
+                    comboStatus: "WITHOUT_COMBO",
+                    loose: Boolean(pendingProduct.loose || normalRow?.loose || isLooseQty(addQty)),
+                    price: unitPrice,
+                    salePrice: unitPrice,
+                    latestSalePrice: unitPrice,
+                },
+                nextQty
+            );
         });
         toggleComboModal();
     };
@@ -1846,6 +1870,7 @@ export default function Dashboard() {
     // };
 
     const handleBuyWithoutFOC = () => {
+        const addQty = roundQty(pendingQty) > 0 ? roundQty(pendingQty) : 1;
         setCartRows(prev => {
             const existingWithoutOffer = prev.find(
                 x =>
@@ -1857,9 +1882,10 @@ export default function Dashboard() {
                 prev,
                 {
                     ...pendingProduct,
-                    focStatus: "WITHOUT_OFFER"
+                    focStatus: "WITHOUT_OFFER",
+                    loose: Boolean(pendingProduct.loose || existingWithoutOffer?.loose || isLooseQty(addQty)),
                 },
-                (existingWithoutOffer?.quantity || 0) + 1
+                roundQty((existingWithoutOffer?.quantity || 0) + addQty)
             );
         });
 
@@ -2735,6 +2761,24 @@ export default function Dashboard() {
                 inventories: [],
                 relatedProducts: [],
             };
+            const billedName = String(values.name || "").trim();
+            const billedNameParts = billedName.split(/\s+/).filter(Boolean);
+            try {
+                // Phone lookup reads the local customers table. Save the billed name there
+                // immediately so the next bill for this mobile fills the name without waiting
+                // for the next customer sync.
+                await window.api.saveCustomer({
+                    id: selectedCustomerProfile?.id ?? customerId ?? null,
+                    firstName: billedNameParts[0] || billedName,
+                    lastName: billedNameParts.slice(1).join(" "),
+                    phone: String(values.phone || "").trim(),
+                    email: selectedCustomerProfile?.email ?? null,
+                    gstNumber: values.gstNumber || selectedCustomerProfile?.gstNumber || null,
+                    updatedAt: new Date().toISOString(),
+                });
+            } catch (customerSaveError) {
+                console.error("Failed to save billed customer locally:", customerSaveError);
+            }
             if (!gstCustomersOnly) {
                 await window.api.saveCustomerProfile(profile);
                 await loadCustomers("",gstCustomersOnly);

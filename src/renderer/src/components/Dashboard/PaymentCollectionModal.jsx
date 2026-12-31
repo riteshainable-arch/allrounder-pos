@@ -580,10 +580,21 @@ export default function PaymentCollectionModal({
     // Cashier picked the coupon the customer won with a wheel ticket: add the prize item when it is
     // missing, then apply the coupon together with the ticket number.
     // Re-select replaces any previous wheel on this bill (old prize + coupon removed first).
-    const handleWheelSelect = async ({ coupon, ticketNo }) => {
+    const handleWheelSelect = async ({ coupon, ticketNo, item }) => {
         setShowWheelTicket(false);
         const ticket = String(ticketNo || "").trim();
-        const prize = coupon?.items?.[0] || (coupon?.itemCodes?.[0] ? { itemCode: coupon.itemCodes[0], itemCodes: coupon.itemCodes } : null);
+        const prizeOptions = coupon?.items?.length
+            ? coupon.items
+            : (coupon?.itemCodes || []).map((code) => ({ itemCode: code }));
+        const prize = item?.itemCode || item?.barcodes?.length
+            ? item
+            : prizeOptions.length === 1
+              ? prizeOptions[0]
+              : null;
+        if (prizeOptions.length > 1 && !prize) {
+            toast.error("Select which wheel item the customer won.");
+            return;
+        }
         setCouponValidation(null);
         setCouponInputValue("");
         setCouponMessage("");

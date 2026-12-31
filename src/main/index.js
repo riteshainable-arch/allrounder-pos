@@ -290,7 +290,7 @@ function bulkInsertCustomers(items) {
 
         return {
           sql: `
-                        INSERT OR REPLACE INTO customers (
+                        INSERT INTO customers (
                             id,
                             firstName,
                             lastName,
@@ -300,6 +300,13 @@ function bulkInsertCustomers(items) {
                             updatedAt
                         )
                         VALUES ${placeholders}
+                        ON CONFLICT(phone) DO UPDATE SET
+                            id = excluded.id,
+                            firstName = excluded.firstName,
+                            lastName = excluded.lastName,
+                            email = excluded.email,
+                            customerJson = excluded.customerJson,
+                            updatedAt = excluded.updatedAt
                     `,
           values,
         };
@@ -872,18 +879,37 @@ app.whenReady().then(async () => {
         (err, rows) => {
           if (err) return reject(err);
 
-          const search = query.trim().toLowerCase();
+          const isOptions = query && typeof query === "object";
+          const search = String(isOptions ? query.query ?? "" : query ?? "")
+            .trim()
+            .toLowerCase();
+          const requestedLimit = isOptions && query.limit != null ? Number(query.limit) : 50;
+          const limit = Number.isFinite(requestedLimit) ? requestedLimit : 50;
 
-          const products = rows
+          const getProductCategory = (product) =>
+            String(
+              product?.category ||
+                product?.mainCategory ||
+                product?.inventory?.mainCategoryMaster?.productCategoryName ||
+                product?.inventory?.mainCategory ||
+                ""
+            ).toLowerCase();
+
+          let products = rows
             .map((row) => JSON.parse(row.productJson))
             .filter((product) => {
+              if (!search) return true;
               return (
                 product.productName?.toLowerCase().includes(search) ||
                 String(product.itemCode ?? product.productCode ?? "").toLowerCase() === search ||
-                getProductBarcodes(product).some((barcode) => barcode.includes(search))
+                getProductBarcodes(product).some((barcode) => barcode.includes(search)) ||
+                getProductCategory(product).includes(search)
               );
-            })
-            .slice(0, 50);
+            });
+
+          if (limit > 0) {
+            products = products.slice(0, limit);
+          }
 
           resolve(products);
         }
@@ -985,7 +1011,42 @@ ipcMain.handle(
                     }
                 });
 
-                resolve(customers);
+                const digits = String(query || "").trim();
+                const alreadyFound = customers.some((customer) => String(customer.phone) === digits);
+                if (!/^\d{10}$/.test(digits) || alreadyFound) {
+                    resolve(customers);
+                    return;
+                }
+
+                // Newly billed customers are saved on the profile first; use that name
+                // until the next customer sync writes the same phone into `customers`.
+                db.get(
+                    "SELECT id, phone, profileJson FROM customer_profiles WHERE phone = ?",
+                    [digits],
+                    (profileErr, profileRow) => {
+                        if (profileErr || !profileRow?.profileJson) {
+                            resolve(customers);
+                            return;
+                        }
+                        try {
+                            const profile = JSON.parse(profileRow.profileJson);
+                            const saved = profile?.customer || {};
+                            resolve([
+                                {
+                                    id: saved.id ?? profileRow.id,
+                                    firstName: saved.firstName ?? "",
+                                    lastName: saved.lastName ?? "",
+                                    phone: saved.phone ?? profileRow.phone ?? digits,
+                                    email: saved.email ?? null,
+                                    gstNumber: saved.gstNumber ?? "",
+                                },
+                                ...customers,
+                            ]);
+                        } catch {
+                            resolve(customers);
+                        }
+                    }
+                );
             });
         });
     }
@@ -1010,7 +1071,7 @@ ipcMain.handle("save-customer", async (_, customer) => {
 
                     ON CONFLICT(phone)
                     DO UPDATE SET
-                        id = excluded.id,
+                        id = COALESCE(excluded.id, customers.id),
                         firstName = excluded.firstName,
                         lastName = excluded.lastName,
                         email = excluded.email,

@@ -25,12 +25,43 @@ export default function ProductFilterModal({ isOpen, onClose, products = [], car
     const [debouncedFilterValue, setDebouncedFilterValue] = useState("");
     const [sortBy, setSortBy] = useState("nameAsc");
     const [activeProductIndex, setActiveProductIndex] = useState(0);
+    const [catalogProducts, setCatalogProducts] = useState(products);
+
+    useEffect(() => {
+        if (!isOpen) return undefined;
+
+        let cancelled = false;
+        const loadCatalog = async () => {
+            try {
+                const allProducts = await window.api?.getProducts?.({ query: "", limit: 0 });
+                if (!cancelled) {
+                    setCatalogProducts(Array.isArray(allProducts) && allProducts.length ? allProducts : products);
+                }
+            } catch (_error) {
+                if (!cancelled) setCatalogProducts(products);
+            }
+        };
+
+        loadCatalog();
+        return () => {
+            cancelled = true;
+        };
+    }, [isOpen, products]);
 
     const productConditions = FILTER_CONDITIONS.filter((item) =>
         ["contains", "equals", "notEquals"].includes(item.value)
     );
 
-    const availableConditions = column === "product" ? productConditions : FILTER_CONDITIONS;
+    const availableConditions = column === "product" || column === "category" ? productConditions : FILTER_CONDITIONS;
+
+    const getProductCategory = (product) =>
+        String(
+            product?.category ||
+            product?.mainCategory ||
+            product?.inventory?.mainCategoryMaster?.productCategoryName ||
+            product?.inventory?.mainCategory ||
+            ""
+        );
 
     const previewProducts = useMemo(() => {
         if (!debouncedFilterValue?.trim()) {
@@ -39,12 +70,16 @@ export default function ProductFilterModal({ isOpen, onClose, products = [], car
 
         const searchValue = debouncedFilterValue.trim().toLowerCase();
 
-        let filtered = products.filter((product) => {
+        let filtered = catalogProducts.filter((product) => {
             let productValue;
 
             switch (column) {
                 case "product":
                     productValue = String(product.productName ?? "");
+                    break;
+
+                case "category":
+                    productValue = getProductCategory(product);
                     break;
 
                 case "salePrice":
@@ -73,8 +108,8 @@ export default function ProductFilterModal({ isOpen, onClose, products = [], car
                     return true;
             }
 
-            // Product name filtering
-            if (column === "product") {
+            // Product name and category filtering
+            if (column === "product" || column === "category") {
                 const textValue = String(productValue).toLowerCase();
 
                 switch (condition) {
@@ -189,7 +224,7 @@ export default function ProductFilterModal({ isOpen, onClose, products = [], car
 
         return filtered.slice(0, 10);
 
-    }, [products, column, condition, debouncedFilterValue, sortBy]);
+    }, [catalogProducts, column, condition, debouncedFilterValue, sortBy]);
 
     const isProductAdded = (product) => {
         return cartRows.some(
@@ -247,6 +282,14 @@ export default function ProductFilterModal({ isOpen, onClose, products = [], car
                 <div className="flex items-center gap-2">
                     <EllipsisText className="text-sm!" text={params.row.productName || "-"} />
                 </div>
+        },
+        {
+            field: "category",
+            headerName: "Category",
+            minWidth: 180,
+            flex: 0.6,
+            renderCell: (params) =>
+                <EllipsisText className="text-sm!" text={getProductCategory(params.row) || "-"} />
         },
         {
             field: "price",
@@ -456,7 +499,7 @@ export default function ProductFilterModal({ isOpen, onClose, products = [], car
                 {activeTab === "filters" && (
                     <div className="mt-5">
                         <div className="mb-4 text-sm text-third-500">
-                            Filter products using sale price, mrp or stock.
+                            Filter products using category, sale price, mrp or stock.
                         </div>
 
                         <div className="grid grid-cols-3 gap-3">
@@ -476,7 +519,7 @@ export default function ProductFilterModal({ isOpen, onClose, products = [], car
 
                                     setColumn(newColumn);
 
-                                    if (newColumn === "product" && !["contains", "equals", "notEquals"].includes(condition)) {
+                                    if ((newColumn === "product" || newColumn === "category") && !["contains", "equals", "notEquals"].includes(condition)) {
                                         setCondition("contains");
                                     }
                                 }}
@@ -496,7 +539,7 @@ export default function ProductFilterModal({ isOpen, onClose, products = [], car
                             <KitTextField
                                 label="Filter Value"
                                 placeholder="Enter value"
-                                type={column === "product" ? "text" : "number"}
+                                type={column === "product" || column === "category" ? "text" : "number"}
                                 size="small"
                                 height="32px"
                                 placeholderFontSize={14}

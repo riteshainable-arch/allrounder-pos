@@ -106,6 +106,7 @@ export const TABS = [
 
 export const FILTER_COLUMNS = [
     { value: "product", label: "Product" },
+    { value: "category", label: "Category" },
     { value: "salePrice", label: "Sale Price" },
     { value: "mrp", label: "MRP" },
     { value: "stock", label: "Stock" },
