@@ -72,12 +72,16 @@ export default function WheelTicketModal({ open, onClose, customerPhone, storeId
     const [result, setResult] = useState(null);
     const [selectedId, setSelectedId] = useState(null);
     const [selectedItemCode, setSelectedItemCode] = useState(null);
+    const [prizePickerOpen, setPrizePickerOpen] = useState(false);
     const [itemScan, setItemScan] = useState("");
     const phoneRef = useRef(null);
     const ticketRef = useRef(null);
 
     useEffect(() => {
-        if (!open) return;
+        if (!open) {
+            setPrizePickerOpen(false);
+            return;
+        }
         const timer = window.setTimeout(() => {
             (PHONE_RE.test(billPhone) ? ticketRef : phoneRef).current?.focus();
         }, 80);
@@ -91,6 +95,10 @@ export default function WheelTicketModal({ open, onClose, customerPhone, storeId
             if (e.key === "Escape") {
                 e.preventDefault();
                 e.stopPropagation();
+                if (prizePickerOpen) {
+                    setPrizePickerOpen(false);
+                    return;
+                }
                 onClose?.();
             } else if (e.key === "F2") {
                 e.preventDefault();
@@ -99,7 +107,7 @@ export default function WheelTicketModal({ open, onClose, customerPhone, storeId
         };
         window.addEventListener("keydown", handler, true);
         return () => window.removeEventListener("keydown", handler, true);
-    }, [open, onClose]);
+    }, [open, onClose, prizePickerOpen]);
 
     const verify = async () => {
         const cleanPhone = phone.trim();
@@ -108,6 +116,7 @@ export default function WheelTicketModal({ open, onClose, customerPhone, storeId
         setResult(null);
         setSelectedId(null);
         setSelectedItemCode(null);
+        setPrizePickerOpen(false);
         setItemScan("");
         if (!PHONE_RE.test(cleanPhone)) return setError("Enter the customer's 10-digit mobile number.");
         if (!cleanTicket) return setError("Enter the ticket number.");
@@ -132,6 +141,7 @@ export default function WheelTicketModal({ open, onClose, customerPhone, storeId
             setSelectedId(first ? first.id : null);
             const firstItems = couponPrizeItems(first);
             setSelectedItemCode(firstItems.length === 1 ? firstItems[0].itemCode : null);
+            setPrizePickerOpen(firstItems.length > 1);
             if (!data?.coupons?.length) setError("Ticket is valid, but no wheel coupon is active right now.");
         } catch (err) {
             setError(errorText(err, "Unable to verify the ticket."));
@@ -183,9 +193,33 @@ export default function WheelTicketModal({ open, onClose, customerPhone, storeId
         );
     }, [selected, itemScan]);
 
+    const chooseCoupon = (coupon) => {
+        if (!coupon) return;
+        setSelectedId(coupon.id);
+        setError("");
+        const options = couponPrizeItems(coupon);
+        if (options.length === 1) {
+            setSelectedItemCode(options[0].itemCode);
+            setPrizePickerOpen(false);
+            return;
+        }
+        const keepCurrent =
+            coupon.id === selectedId &&
+            options.some((item) => prizeKey(item) === String(selectedItemCode || "").trim().toLowerCase());
+        if (!keepCurrent) setSelectedItemCode(null);
+        setPrizePickerOpen(true);
+    };
+
+    const pickPrizeItem = (item) => {
+        setSelectedItemCode(item?.itemCode || null);
+        setPrizePickerOpen(false);
+        setError("");
+    };
+
     const confirm = () => {
         if (!selected || !result?.ticket) return;
         if (prizeOptions.length > 1 && !selectedPrize) {
+            setPrizePickerOpen(true);
             setError("Select which item the customer won.");
             return;
         }
@@ -301,22 +335,25 @@ export default function WheelTicketModal({ open, onClose, customerPhone, storeId
                             const isSelected = c.id === selectedId;
                             const codes = (c.itemCodes || []).map((code) => String(code).trim().toLowerCase());
                             const inCart = codes.some((code) => cartItemCodes.includes(code));
+                            const prizeItems = couponPrizeItems(c);
+                            const pickedItem =
+                                isSelected && prizeItems.length > 1
+                                    ? prizeItems.find((item) => prizeKey(item) === prizeKey(selectedPrize))
+                                    : null;
                             return (
                                 <label
                                     key={c.id}
                                     className={`flex cursor-pointer items-start gap-2 rounded-md border px-2.5 py-2 ${
                                         isSelected ? "border-primary bg-primary/5" : "border-app-border bg-app-paper"
                                     }`}
+                                    onClick={() => chooseCoupon(c)}
                                 >
                                     <input
                                         type="radio"
                                         name="wheel-coupon"
                                         className="mt-1"
                                         checked={isSelected}
-                                        onChange={() => {
-                                            setSelectedId(c.id);
-                                            setError("");
-                                        }}
+                                        onChange={() => chooseCoupon(c)}
                                     />
                                     <div className="min-w-0 flex-1">
                                         <div className="flex items-center gap-1.5 text-sm font-semibold text-third-800">
@@ -327,9 +364,11 @@ export default function WheelTicketModal({ open, onClose, customerPhone, storeId
                                             {(c.items || []).map((i) => [i.itemName, ...(i.barcodes || [])].filter(Boolean).join(" · ")).join(", ")} · {discountText(c)}
                                             {c.minBillAmount ? ` · min bill ${priceFormat(c.minBillAmount)}` : ""}
                                         </div>
-                                        <div className={`text-[11px] ${inCart ? "text-green-700" : "text-amber-700"}`}>
-                                            {couponPrizeItems(c).length > 1
-                                                ? "This coupon has more than one item — pick the one the customer won"
+                                        <div className={`text-[11px] ${pickedItem || inCart ? "text-green-700" : "text-amber-700"}`}>
+                                            {prizeItems.length > 1
+                                                ? pickedItem
+                                                    ? `Selected item: ${pickedItem.itemName || pickedItem.itemCode}`
+                                                    : "This coupon has more than one item — click to pick the one the customer won"
                                                 : inCart
                                                   ? "Item is on the bill"
                                                   : "Item will be added to the bill"}
@@ -338,43 +377,6 @@ export default function WheelTicketModal({ open, onClose, customerPhone, storeId
                                 </label>
                             );
                         })}
-                        {selected && prizeOptions.length > 1 && (
-                            <div className="mt-1 flex flex-col gap-1.5 rounded-md border border-app-border bg-app-paper px-2.5 py-2">
-                                <div className="text-xs font-semibold text-third-700">
-                                    Select the item the customer won
-                                </div>
-                                {prizeOptions.map((item) => {
-                                    const isItemSelected = prizeKey(item) === prizeKey(selectedPrize);
-                                    return (
-                                        <label
-                                            key={item.itemCode || item.itemName}
-                                            className={`flex cursor-pointer items-start gap-2 rounded-md border px-2 py-1.5 ${
-                                                isItemSelected ? "border-primary bg-primary/5" : "border-app-border"
-                                            }`}
-                                        >
-                                            <input
-                                                type="radio"
-                                                name="wheel-prize-item"
-                                                className="mt-1"
-                                                checked={isItemSelected}
-                                                onChange={() => {
-                                                    setSelectedItemCode(item.itemCode);
-                                                    setError("");
-                                                }}
-                                            />
-                                            <div className="min-w-0 flex-1">
-                                                <div className="text-sm font-semibold text-third-800">
-                                                    {item.itemName || item.itemCode}
-                                                </div>
-                                                <div className="text-[11px] text-third-500">
-                                                    {[item.itemCode, ...(item.barcodes || [])].filter(Boolean).join(" · ")}
-                                                </div>
-                                            </div>
-                                        </label>
-                                    );
-                                })}
-                            </div>
-                        )}
                     </div>
                 )}
 
@@ -386,13 +388,62 @@ export default function WheelTicketModal({ open, onClose, customerPhone, storeId
                         variant="contained"
                         size="small"
                         className="w-auto"
-                        disabled={!selected || (prizeOptions.length > 1 && !selectedPrize)}
+                        disabled={!selected}
                         onClick={confirm}
                     >
                         Use selected coupon
                     </KitButton>
                 </div>
             </div>
+            <KitModal
+                maxWidth="xs"
+                isOpen={prizePickerOpen}
+                onClose={() => setPrizePickerOpen(false)}
+                title={
+                    <div className="min-w-0">
+                        <div className="text-base font-bold leading-tight text-third-950">Select the item the customer won</div>
+                        <div className="mt-0.5 text-xs text-third-500">{selected?.name || selected?.code}</div>
+                    </div>
+                }
+                titleClass="px-4! py-2! border-b"
+            >
+                <div className="flex flex-col gap-1.5 px-4 py-3">
+                    {prizeOptions.map((item) => {
+                        const isItemSelected = prizeKey(item) === prizeKey(selectedPrize);
+                        return (
+                            <button
+                                key={item.itemCode || item.itemName}
+                                type="button"
+                                className={`flex w-full cursor-pointer items-start gap-2 rounded-md border px-2.5 py-2 text-left ${
+                                    isItemSelected ? "border-primary bg-primary/5" : "border-app-border bg-app-paper"
+                                }`}
+                                onClick={() => pickPrizeItem(item)}
+                            >
+                                <input
+                                    type="radio"
+                                    name="wheel-prize-item"
+                                    className="mt-1"
+                                    checked={isItemSelected}
+                                    readOnly
+                                />
+                                <div className="min-w-0 flex-1">
+                                    <div className="text-sm font-semibold text-third-800">
+                                        {item.itemName || item.itemCode}
+                                    </div>
+                                    <div className="text-[11px] text-third-500">
+                                        {[item.itemCode, ...(item.barcodes || [])].filter(Boolean).join(" · ")}
+                                    </div>
+                                </div>
+                            </button>
+                        );
+                    })}
+                    <div className="flex justify-end pt-1">
+                        <KitButton variant="outlined" size="small" className="w-auto" onClick={() => setPrizePickerOpen(false)}>
+                            Cancel
+                        </KitButton>
+                    </div>
+                </div>
+            </KitModal>
         </KitModal>
     );
 }

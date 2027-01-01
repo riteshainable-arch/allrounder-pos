@@ -598,6 +598,8 @@ export default function Dashboard() {
         const rowCodes = [code(row.itemCode), code(row.productCode)].filter(Boolean);
         const productCodes = [code(product.itemCode), code(product.productCode), ...(product.itemCodes || []).map(code)].filter(Boolean);
         if (productCodes.some((value) => rowCodes.includes(value))) return true;
+        // Two prize items can share one barcode (Bambino soya / mini soya). Item code decides the product.
+        if (productCodes.length && rowCodes.length) return false;
         const productBarcodes = getProductBarcodes(product);
         if (productBarcodes.some((barcode) => getProductBarcodes(row).includes(barcode))) return true;
         const ids = [code(product.id), code(product.baseProductId)].filter(Boolean);
@@ -2539,6 +2541,13 @@ export default function Dashboard() {
                                     ? originalUnitOf(wheelRow) || originalUnitOf(line)
                                     : originalUnitOf(line);
                                 const rowQty = Number(line.qty ?? line.quantity ?? 0);
+                                const cartRow = cartRows.find((row) => String(row.id) === String(cartLineId));
+                                const bxgyFree = Boolean(cartRow?.isOfferItem) && !cartRow?.isBillingSchemeItem && !cartRow?.isWheelItem && !cartRow?.isLoyaltyReward;
+                                const bxgyPaid = Boolean(
+                                    cartRow &&
+                                    !bxgyFree &&
+                                    cartRows.some((row) => row.isOfferItem && String(row.offerForId) === String(cartRow.id))
+                                );
                                 return {
                                     ...line,
                                     offerId:
@@ -2552,6 +2561,14 @@ export default function Dashboard() {
                                     isOfferFreeItem: Boolean(
                                         line.isOfferFreeItem || (isWheelRow && effectiveSalePrice <= 0)
                                     ),
+                                    ...(bxgyFree || bxgyPaid
+                                        ? {
+                                              offerAppliedType: line.offerAppliedType || "BUY_X_GET_Y",
+                                              offerGroupId: bxgyFree
+                                                  ? `bxgy:${cartRow.offerForId}`
+                                                  : `bxgy:${cartRow.id}`,
+                                          }
+                                        : {}),
                                     ...(isWheelRow
                                         ? {
                                               offerName: (wheelRow.wheelTicketNo || paymentData.wheelTicketNo)
@@ -2661,6 +2678,7 @@ export default function Dashboard() {
                                             offerCode: bxgyOffer?.offerCode || null,
                                             offerName: bxgyOffer?.offerName || "Buy X Get Y",
                                             offerAppliedType: "BUY_X_GET_Y",
+                                            offerGroupId: item.offerForId ? `bxgy:${item.offerForId}` : null,
                                             offerDiscountAmount: 0,
                                         }
                                       : hasBxgyFreeSibling
@@ -2669,6 +2687,7 @@ export default function Dashboard() {
                                               offerCode: bxgyOffer?.offerCode || null,
                                               offerName: bxgyOffer?.offerName || "Buy X Get Y",
                                               offerAppliedType: "BUY_X_GET_Y",
+                                              offerGroupId: `bxgy:${item.id}`,
                                               offerDiscountAmount: 0,
                                           }
                                         : {}),

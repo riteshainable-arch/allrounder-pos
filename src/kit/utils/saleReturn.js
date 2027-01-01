@@ -126,7 +126,64 @@ export const applyBundleReturnQty = (bundle = {}, items = [], totalReturnQty = 0
     return patch;
 };
 
+const NON_BXGY_OFFER_TYPES = new Set(["BILLING_SCHEME", "LOYALTY_REWARD", "WHEEL"]);
+
+const returnItemCode = (item = {}) => String(item.itemCode || item.item_code || "").trim();
+const returnSalePrice = (item = {}) => Number(item.salePrice ?? item.sale_price ?? item.price ?? 0);
+
+const isBuyXGetYFreeItem = (item = {}) => {
+    if (!item?.isOfferFreeItem) return false;
+    const applied = String(item.offerAppliedType || item.offerType || "").toUpperCase();
+    if (NON_BXGY_OFFER_TYPES.has(applied)) return false;
+    if (applied === "BUY_X_GET_Y") return true;
+    const name = String(item.offerName || item.offer_name || "");
+    if (/buy\s*\d*\s*get/i.test(name) || /\b\d+\s*\+\s*\d+\b/.test(name)) return true;
+    return returnSalePrice(item) <= 0 && !applied;
+};
+
+// Older bills have no offerGroupId. Pair each Buy X Get Y free line with its paid line
+// so returning the paid item also returns the free item.
+export const attachMissingBuyXGetYGroups = (items = []) => {
+    const ordered = [...items].sort((a, b) => Number(a.id) - Number(b.id));
+    const usedPaidIds = new Set();
+
+    const isPaidCandidate = (item) => {
+        if (!item || item.isOfferFreeItem || item.offerGroupId || usedPaidIds.has(item.id)) return false;
+        const applied = String(item.offerAppliedType || item.offerType || "").toUpperCase();
+        return !NON_BXGY_OFFER_TYPES.has(applied);
+    };
+
+    ordered.forEach((free, index) => {
+        if (!isBuyXGetYFreeItem(free) || free.offerGroupId) return;
+
+        let paid = null;
+        const freeCode = returnItemCode(free);
+        for (let i = index - 1; i >= 0; i -= 1) {
+            const row = ordered[i];
+            if (!isPaidCandidate(row)) continue;
+            if (freeCode && returnItemCode(row) === freeCode) {
+                paid = row;
+                break;
+            }
+        }
+        if (!paid && isPaidCandidate(ordered[index - 1])) {
+            paid = ordered[index - 1];
+        }
+        if (!paid) return;
+
+        const groupId = `bxgy:${paid.id}`;
+        paid.offerGroupId = groupId;
+        free.offerGroupId = groupId;
+        if (!paid.offerName && free.offerName) paid.offerName = free.offerName;
+        if (!paid.offerAppliedType) paid.offerAppliedType = free.offerAppliedType || "BUY_X_GET_Y";
+        usedPaidIds.add(paid.id);
+    });
+
+    return items;
+};
+
 export const normalizeOfferGroups = (items = [], offerBundles = []) => {
+    attachMissingBuyXGetYGroups(items);
     const groupMap = new Map();
 
     items.forEach((item) => {
