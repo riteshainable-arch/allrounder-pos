@@ -20,6 +20,7 @@ const NumberSpinner = React.forwardRef(({
     onKeyDown,
     disabled = false,
     autoFocus = false,
+    hideButtons = false,
     ...other
 }, ref) => {
     const id = idProp || React.useId();
@@ -122,10 +123,12 @@ const NumberSpinner = React.forwardRef(({
             }}
         >
             <Box sx={{ display: 'flex', alignItems: 'center' }}>
+                {!hideButtons && (
                 <Button
                     variant="outlined"
                     aria-label="Decrease"
                     size={size}
+                    tabIndex={-1}
                     onClick={handleDecrement}
                     disabled={disabled || numericValue <= min}
                     sx={{
@@ -143,6 +146,7 @@ const NumberSpinner = React.forwardRef(({
                 >
                     <RemoveIcon fontSize={size} />
                 </Button>
+                )}
 
                 <OutlinedInput
                     inputRef={inputRef}
@@ -186,7 +190,7 @@ const NumberSpinner = React.forwardRef(({
                     disabled={disabled}
                     sx={{
                         pr: 0,
-                        borderRadius: 0,
+                        borderRadius: hideButtons ? 1 : 0,
                         flex: 1,
                         height: size === 'small' ? 28 : 40,
                         '& input': {
@@ -202,10 +206,12 @@ const NumberSpinner = React.forwardRef(({
                     }}
                 />
 
+                {!hideButtons && (
                 <Button
                     variant="outlined"
                     aria-label="Increase"
                     size={size}
+                    tabIndex={-1}
                     onClick={handleIncrement}
                     disabled={disabled || (Number.isFinite(max) && numericValue >= max)}
                     sx={{
@@ -223,6 +229,7 @@ const NumberSpinner = React.forwardRef(({
                 >
                     <AddIcon fontSize={size} />
                 </Button>
+                )}
             </Box>
         </FormControl>
     );

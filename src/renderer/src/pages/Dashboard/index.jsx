@@ -206,6 +206,14 @@ export default function Dashboard() {
     const barcodeScanSequenceRef = useRef({ digits: "", lastKeyAt: 0, startedAt: 0 });
     const lastBarcodeScanAtRef = useRef(0);
     const resolveScannedBarcodeRef = useRef(null);
+    const showPaymentModalRef = useRef(false);
+    const paymentScanGuardRef = useRef({
+        digits: "",
+        lastKeyAt: 0,
+        startedAt: 0,
+        target: null,
+        previousValue: null,
+    });
     const gstNumberRef = useRef(null);
     const holdBillSelectRef = useRef(null);
     const customerSelectionModeRef = useRef(null);
@@ -2089,6 +2097,67 @@ export default function Dashboard() {
         toggleDeleteDialog();
     };
 
+    const isCartQtyLocked = (row) =>
+        !row ||
+        row.isOfferItem ||
+        row.isWheelItem ||
+        Boolean(row.schemeAdds) ||
+        (row.comboStatus === "WITHOUT_COMBO" &&
+            row.comboMode === "WITHOUT" &&
+            cartRows.some((x) => x.id === `${row.id}-combo`));
+
+    const focusCartQuantity = (rowId) => {
+        const row = cartRows.find((item) => String(item.id) === String(rowId));
+        const targetRow =
+            row && isCartQtyLocked(row)
+                ? cartRows.find((item) => String(item.id) === String(row.offerForId || row.parentId || "")) || row
+                : row;
+        if (!targetRow || isCartQtyLocked(targetRow)) return false;
+
+        const input = quantityInputRefs.current.get(String(targetRow.id));
+        if (!input?.focus) return false;
+
+        setSelectedRow(targetRow);
+        input.focus();
+        return true;
+    };
+
+    const focusSelectedCartQuantity = () => {
+        if (selectedRow && focusCartQuantity(selectedRow.id)) return true;
+        for (let i = cartRows.length - 1; i >= 0; i -= 1) {
+            if (focusCartQuantity(cartRows[i].id)) return true;
+        }
+        return false;
+    };
+
+    const focusAdjacentCartQuantity = (rowId, direction) => {
+        const index = cartRows.findIndex((row) => String(row.id) === String(rowId));
+        if (index < 0) return false;
+        const step = direction === "up" ? -1 : 1;
+        for (let i = index + step; i >= 0 && i < cartRows.length; i += step) {
+            if (focusCartQuantity(cartRows[i].id)) return true;
+        }
+        return false;
+    };
+
+    const cartArrowBlocked =
+        showPaymentModal ||
+        showWheelTicket ||
+        offerChoiceOpen ||
+        comboOfferOpen ||
+        focOfferOpen ||
+        showDeleteDialog ||
+        isPriceLayerModalOpen ||
+        showSaleReturnModal ||
+        showRewardModal ||
+        showShortcutModal ||
+        isKOTModalOpen ||
+        showBillConfirmation ||
+        showRemarkDialog ||
+        showProductFilterModal ||
+        isBillFormModalOpen ||
+        showMenuDrawer;
+
     const columns = [
         {
             field: "productName",
@@ -2185,7 +2254,7 @@ export default function Dashboard() {
             field: "quantity",
             headerName: "Quantity",
             flex: 1,
-            minWidth: 150,
+            minWidth: 90,
             sortable: false,
             renderCell: (params) => (
                 <NumberSpinner
@@ -2201,43 +2270,26 @@ export default function Dashboard() {
                     min={0.001}
                     // Manual qty can be 0.5 / 0.504 on any item, including packed rice.
                     step={0.001}
-                    disabled={
-                        params.row.isOfferItem ||
-                        params.row.isWheelItem ||
-                        Boolean(params.row.schemeAdds) ||
-                        (
-                            params.row.comboStatus === "WITHOUT_COMBO" &&
-                            params.row.comboMode === "WITHOUT" &&
-                            cartRows.some(x => x.id === `${params.row.id}-combo`)
-                        )
-                    }
+                    hideButtons
+                    disabled={isCartQtyLocked(params.row)}
                     value={params.row.quantity}
-                    autoFocus={!scanEnabled && params.row.id === selectedRow?.id}
                     onFocus={() => setSelectedRow(params.row)}
                     onKeyDown={(event) => {
                         if (event.key === "Enter") {
                             event.preventDefault();
                             event.stopPropagation();
-                            productSearchRef.current?.focus();
+                            barcodeSearchRef.current?.focus?.();
                         }
                         if (event.key === "ArrowUp") {
                             event.preventDefault();
                             event.stopPropagation();
-                            const index = cartRows.findIndex((row) => row.id === params.row.id);
-                            for (let i = index - 1; i >= 0; i--) {
-                                const target = quantityInputRefs.current.get(String(cartRows[i].id));
-                                const row = cartRows[i];
-                                const locked =
-                                    row.isOfferItem ||
-                                    row.isWheelItem ||
-                                    Boolean(row.schemeAdds) ||
-                                    (row.comboStatus === "WITHOUT_COMBO" &&
-                                        row.comboMode === "WITHOUT" &&
-                                        cartRows.some((x) => x.id === `${row.id}-combo`));
-                                if (target && !locked) {
-                                    target.focus();
-                                    break;
-                                }
+                            focusAdjacentCartQuantity(params.row.id, "up");
+                        }
+                        if (event.key === "ArrowDown") {
+                            event.preventDefault();
+                            event.stopPropagation();
+                            if (!focusAdjacentCartQuantity(params.row.id, "down")) {
+                                barcodeSearchRef.current?.focus?.();
                             }
                         }
                     }}
@@ -2985,6 +3037,8 @@ export default function Dashboard() {
     };
 
     const resolveScannedBarcode = async (barcode, source = "barcode") => {
+        // Collect Payment is open: a stray scan must not add another item to the bill.
+        if (showPaymentModalRef.current) return;
         if (barcodeLookupInProgressRef.current) return;
         barcodeLookupInProgressRef.current = true;
 
@@ -3016,7 +3070,6 @@ export default function Dashboard() {
                     scale ? scale.qty : 1
                 );
                 if (source === "barcode") {
-                    setSelectedRow(null);
                     if (!scanEnabled) {
                         window.requestAnimationFrame(() => barcodeSearchRef.current?.focus?.());
                     }
@@ -3044,6 +3097,23 @@ export default function Dashboard() {
 
     useEffect(() => () => clearTimeout(barcodeSearchTimerRef.current), []);
 
+    useEffect(() => {
+        showPaymentModalRef.current = showPaymentModal;
+        if (!showPaymentModal) return;
+
+        clearTimeout(barcodeSearchTimerRef.current);
+        barcodeScanSequenceRef.current = { digits: "", lastKeyAt: 0, startedAt: 0 };
+        paymentScanGuardRef.current = {
+            digits: "",
+            lastKeyAt: 0,
+            startedAt: 0,
+            target: null,
+            previousValue: null,
+        };
+        setBarcodeSearchInput("");
+        barcodeSearchRef.current?.blur?.();
+    }, [showPaymentModal]);
+
     const setBarcodeScanMode = (enabled) => {
         setScanEnabled(enabled);
         barcodeScanSequenceRef.current = { digits: "", lastKeyAt: 0, startedAt: 0 };
@@ -3060,10 +3130,105 @@ export default function Dashboard() {
     useEffect(() => {
         if (!dayAccess.canUsePos) return undefined;
 
+        let paymentScanTimer = null;
+        const resetPaymentScanGuard = (restoreField = false) => {
+            clearTimeout(paymentScanTimer);
+            paymentScanTimer = null;
+            const guard = paymentScanGuardRef.current;
+            if (restoreField && guard.target && guard.previousValue != null && guard.target.isConnected) {
+                const proto =
+                    guard.target instanceof HTMLTextAreaElement
+                        ? window.HTMLTextAreaElement.prototype
+                        : window.HTMLInputElement.prototype;
+                const setter = Object.getOwnPropertyDescriptor(proto, "value")?.set;
+                setter?.call(guard.target, guard.previousValue);
+                guard.target.dispatchEvent(new Event("input", { bubbles: true }));
+            }
+            paymentScanGuardRef.current = {
+                digits: "",
+                lastKeyAt: 0,
+                startedAt: 0,
+                target: null,
+                previousValue: null,
+            };
+        };
+
         const handleGlobalScanKeyDown = (event) => {
             if (event.key === "F10") {
                 event.preventDefault();
                 setBarcodeScanMode(!scanEnabled);
+                return;
+            }
+
+            // Collect Payment popup: ignore scanner input so a mistaken scan cannot add a bill line
+            // or type a barcode into amount / coupon / SRN fields.
+            if (showPaymentModalRef.current) {
+                const now = Date.now();
+                const guard = paymentScanGuardRef.current;
+                const separator = scanSeparatorKey(event);
+                const continuing = Boolean(guard.digits) && now - guard.lastKeyAt <= 80;
+                const nextDigits = /^\d$/.test(event.key)
+                    ? `${continuing ? guard.digits : ""}${event.key}`
+                    : separator === "-" && /^\d+$/.test(continuing ? guard.digits : "")
+                        ? `${guard.digits}-`
+                        : separator === "." && /^\d+-\d+$/.test(continuing ? guard.digits : "")
+                            ? `${guard.digits}.`
+                            : null;
+
+                if (nextDigits !== null) {
+                    if (!continuing) {
+                        const target = event.target;
+                        const editable =
+                            target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement
+                                ? target
+                                : null;
+                        paymentScanGuardRef.current = {
+                            digits: nextDigits,
+                            lastKeyAt: now,
+                            startedAt: now,
+                            target: editable,
+                            previousValue: editable ? editable.value : null,
+                        };
+                        return;
+                    }
+
+                    guard.digits = nextDigits;
+                    guard.lastKeyAt = now;
+                    // Keep short typing (qty / amount) intact. A barcode burst is 8+ digits, or a scale label.
+                    if (
+                        (guard.digits.length >= 6 || guard.digits.includes("-")) &&
+                        now - guard.startedAt <= 250
+                    ) {
+                        event.preventDefault();
+                        event.stopImmediatePropagation();
+                    }
+                    const looksLikeScan =
+                        now - guard.startedAt <= 250 &&
+                        (isScaleLabel(guard.digits) || guard.digits.length >= 8);
+                    if (looksLikeScan) {
+                        clearTimeout(paymentScanTimer);
+                        paymentScanTimer = window.setTimeout(() => resetPaymentScanGuard(true), 180);
+                    }
+                    return;
+                }
+
+                if (event.key === "Enter" || event.key === "NumLock" || event.key === "ScrollLock") {
+                    const hasRecentDigits = guard.digits.length > 0 && now - guard.lastKeyAt <= 1000;
+                    const scaleLabel = isScaleLabel(guard.digits);
+                    const isFastBarcode =
+                        hasRecentDigits &&
+                        now - guard.startedAt <= 250 &&
+                        (scaleLabel || guard.digits.length >= 8);
+
+                    if (isFastBarcode) {
+                        event.preventDefault();
+                        event.stopImmediatePropagation();
+                        resetPaymentScanGuard(true);
+                        return;
+                    }
+                }
+
+                resetPaymentScanGuard(false);
                 return;
             }
 
@@ -3187,8 +3352,50 @@ export default function Dashboard() {
         };
 
         window.addEventListener("keydown", handleGlobalScanKeyDown, true);
-        return () => window.removeEventListener("keydown", handleGlobalScanKeyDown, true);
+        return () => {
+            clearTimeout(paymentScanTimer);
+            window.removeEventListener("keydown", handleGlobalScanKeyDown, true);
+        };
     }, [dayAccess.canUsePos, scanEnabled]);
+
+    useEffect(() => {
+        if (!dayAccess.canUsePos) return undefined;
+
+        const handleCartArrowFocus = (event) => {
+            if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+            if (cartArrowBlocked || !cartRows.length) return;
+
+            const active = document.activeElement;
+            if (active?.closest?.("[data-pos-qty]")) return;
+
+            const inBarcode =
+                active === barcodeSearchRef.current ||
+                Boolean(barcodeSearchRef.current?.contains?.(active));
+            const inProductSearch = Boolean(productSearchContainerRef.current?.contains(active));
+            const productMenuOpen = Boolean(
+                productSearchContainerRef.current?.querySelector('[class*="-menu"]')
+            );
+            if (inProductSearch && (productMenuOpen || String(productSearchInput || "").trim())) return;
+
+            const typingElsewhere =
+                (active?.tagName === "INPUT" || active?.tagName === "TEXTAREA" || active?.isContentEditable) &&
+                !inBarcode &&
+                !inProductSearch;
+            if (typingElsewhere) return;
+
+            event.preventDefault();
+            focusSelectedCartQuantity();
+        };
+
+        window.addEventListener("keydown", handleCartArrowFocus);
+        return () => window.removeEventListener("keydown", handleCartArrowFocus);
+    }, [
+        dayAccess.canUsePos,
+        cartArrowBlocked,
+        cartRows,
+        selectedRow,
+        productSearchInput,
+    ]);
 
     const loadCustomers = async (search = "", gstOnly = gstCustomersOnly) => {
         try {
@@ -3941,6 +4148,11 @@ export default function Dashboard() {
                                             onRowClick={(params) => {
                                                 setSelectedRow(params.row);
                                             }}
+                                            onCellKeyDown={(_params, event) => {
+                                                if (String(event.key || "").startsWith("Arrow")) {
+                                                    event.defaultMuiPrevented = true;
+                                                }
+                                            }}
                                             getRowClassName={(params) => {
                                                 if (params.row.id === selectedRow?.id) {
                                                     return "selected-row";
@@ -4010,7 +4222,15 @@ export default function Dashboard() {
                                                     // DropdownIndicator: ScanIndicator,
                                                     IndicatorSeparator: () => null,
                                                 }}
-                                                onKeyDown={(event) => blurOnEscape(event, productSearchRef)}
+                                                onKeyDown={(event) => {
+                                                    if (blurOnEscape(event, productSearchRef)) return;
+                                                    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+                                                    if (String(productSearchInput || "").trim()) return;
+                                                    if (productSearchContainerRef.current?.querySelector('[class*="-menu"]')) return;
+                                                    if (!cartRows.length) return;
+                                                    event.preventDefault();
+                                                    focusSelectedCartQuantity();
+                                                }}
                                                 onChange={(option) => {
                                                     setSelectedProduct(null);
                                                     if (option) {
@@ -4027,16 +4247,10 @@ export default function Dashboard() {
                                                         setProductSearchInput("");
                                                         handleProductSelect(option.obj);
                                                         if (!scanEnabled) {
-                                                            window.setTimeout(() => {
-                                                                window.requestAnimationFrame(() => {
-                                                                    quantityInputRefs.current
-                                                                        .get(String(option.obj.id))
-                                                                        ?.focus?.();
-                                                                });
-                                                            }, 0);
+                                                            window.requestAnimationFrame(() => {
+                                                                productSearchRef.current?.focus?.();
+                                                            });
                                                         }
-                                                        productSearchRef.current?.blur?.();
-                                                        document.activeElement?.blur();
                                                     }
                                                 }}
                                                 onInputChange={(value, meta) => {
@@ -4069,6 +4283,8 @@ export default function Dashboard() {
                                                     setBarcodeSearchInput(barcode);
                                                     clearTimeout(barcodeSearchTimerRef.current);
 
+                                                    if (showPaymentModalRef.current) return;
+
                                                     if (/^\d{8,}$/.test(barcode.trim()) || isScaleLabel(barcode.trim())) {
                                                         barcodeSearchTimerRef.current = window.setTimeout(() => {
                                                             resolveScannedBarcode(barcode.trim());
@@ -4078,6 +4294,13 @@ export default function Dashboard() {
                                                 onKeyDown={(event) => {
                                                     if (blurOnEscape(event, barcodeSearchRef)) return;
 
+                                                    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+                                                        if (!cartRows.length) return;
+                                                        event.preventDefault();
+                                                        focusSelectedCartQuantity();
+                                                        return;
+                                                    }
+
                                                     if (event.key !== "Enter") return;
 
                                                     // Any length is allowed: a short barcode typed by hand is searched on Enter.
@@ -4086,6 +4309,7 @@ export default function Dashboard() {
 
                                                     event.preventDefault();
                                                     clearTimeout(barcodeSearchTimerRef.current);
+                                                    if (showPaymentModalRef.current) return;
                                                     resolveScannedBarcode(barcode);
                                                 }}
                                             />
